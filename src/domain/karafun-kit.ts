@@ -3,10 +3,11 @@ import { describeKaraFunStemLabel, KaraFunKitError, parseKaraFunTiming, type Kar
 export { KaraFunKitError } from './karafun-kit-timing';
 export type KaraFunStem = { id: number; role: 'instrumental' | 'backing' | 'lead' | 'other'; voice: string | null; data: Uint8Array };
 export type KaraFunArtwork = { id: number; mimeType: 'image/png' | 'image/jpeg'; data: Uint8Array };
-export type KaraFunKit = { timing: KaraFunTiming; stems: KaraFunStem[]; artwork: KaraFunArtwork[] };
-export type KaraFunKitLimits = { bytes: number; members: number; chunks: number; memberBytes: number; audioMembers: number; artworkBytes: number };
+export type KaraFunFont = { id: number; label: string | null; format: 'ttf' | 'otf' | 'woff' | 'woff2'; data: Uint8Array };
+export type KaraFunKit = { timing: KaraFunTiming; stems: KaraFunStem[]; artwork: KaraFunArtwork[]; fonts: KaraFunFont[]; xml: string };
+export type KaraFunKitLimits = { bytes: number; members: number; chunks: number; memberBytes: number; audioMembers: number; artworkBytes: number; fontBytes: number };
 export const KARAFUN_KIT_LIMITS: Readonly<KaraFunKitLimits> = Object.freeze({
-  bytes: 512 * 1024 * 1024, members: 64, chunks: 100_000, memberBytes: 256 * 1024 * 1024, audioMembers: 32, artworkBytes: 16 * 1024 * 1024,
+  bytes: 512 * 1024 * 1024, members: 64, chunks: 100_000, memberBytes: 256 * 1024 * 1024, audioMembers: 32, artworkBytes: 16 * 1024 * 1024, fontBytes: 16 * 1024 * 1024,
 });
 function invalid(): never { throw new KaraFunKitError('invalid-container', 'The KaraFun recording is incomplete or has an invalid container.'); }
 function limit(): never { throw new KaraFunKitError('container-limit', 'The KaraFun recording exceeds the supported preparation limits.'); }
@@ -20,6 +21,15 @@ function limitsWith(overrides: Partial<KaraFunKitLimits>): KaraFunKitLimits {
 }
 function begins(data: Uint8Array, values: readonly number[]): boolean {
   return data.length >= values.length && values.every((value, index) => data[index] === value);
+}
+/** Font magic: sfnt 1.0, OpenType/CFF 'OTTO', WOFF 'wOFF', WOFF2 'wOF2'. TrueType
+ *  collections ('ttcf') are deliberately not recognized — kits carry single faces. */
+function fontFormat(data: Uint8Array): KaraFunFont['format'] | null {
+  if (begins(data, [0, 1, 0, 0])) return 'ttf';
+  if (begins(data, [0x4f, 0x54, 0x54, 0x4f])) return 'otf';
+  if (begins(data, [0x77, 0x4f, 0x46, 0x46])) return 'woff';
+  if (begins(data, [0x77, 0x4f, 0x46, 0x32])) return 'woff2';
+  return null;
 }
 
 /** Check the first page and codec marker before handing bounded audio to the browser decoder. */
@@ -84,8 +94,8 @@ export function parseKaraFunKit(input: Uint8Array, overrides: Partial<KaraFunKit
   try { xml = new TextDecoder('utf-8', { fatal: true }).decode(materialize(1)); }
   catch { throw new KaraFunKitError('invalid-timing', 'The KaraFun timing data is invalid or unsupported.'); }
   const timing = parseKaraFunTiming(xml);
-  const stems: KaraFunStem[] = [], artwork: KaraFunArtwork[] = [];
-  let artworkBytes = 0;
+  const stems: KaraFunStem[] = [], artwork: KaraFunArtwork[] = [], fonts: KaraFunFont[] = [];
+  let artworkBytes = 0, fontBytes = 0;
   for (const id of [...entries.keys()].sort((a, b) => a - b)) {
     if (id === 1) continue;
     const data = materialize(id);
@@ -101,10 +111,18 @@ export function parseKaraFunKit(input: Uint8Array, overrides: Partial<KaraFunKit
         artworkBytes += data.length;
         if (artworkBytes > limits.artworkBytes) limit();
         artwork.push({ id, mimeType, data });
+      } else {
+        const format = fontFormat(data);
+        if (format) {
+          fontBytes += data.length;
+          if (fontBytes > limits.fontBytes) limit();
+          fonts.push({ id, label: timing.files.find(file => file.id === id)?.label || null, format, data });
+        }
       }
-      // Non-audio ancillary members are not exposed to the player or interpreted as paths.
+      // Other ancillary members (visualizer presets, unknown binaries) are not exposed to
+      // the player or interpreted as paths.
     }
   }
   if (!stems.length) unsupported();
-  return { timing, stems, artwork };
+  return { timing, stems, artwork, fonts, xml };
 }

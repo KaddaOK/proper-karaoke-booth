@@ -2,12 +2,15 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, realpath, lstat, open, mkdtemp, link, unlink, rmdir } from 'node:fs/promises';
 import { dirname, join, isAbsolute } from 'node:path';
 import { parseKaraFunKit, type KaraFunKit } from '../domain/karafun-kit';
+import { parseKaraFunScene, type KaraFunScene } from '../domain/karafun-scene';
 import type { KaraFunSource } from '../domain/streaming-source';
 import { KaraFunAccountError } from './karafun-account';
 
 /** Private provider URLs never enter show state, a renderer, or a sidecar. */
 export type KaraFunMediaDescriptor = { url: string; expectedBytes: number | null; md5: string | null };
-export type KaraFunPreparedMedia = { path: string; fingerprint: string; accountScope: string; source: KaraFunSource; kit: KaraFunKit; md5: string; bytes: number };
+/** `scene` is the lenient full-fidelity scene model; null means the scene parse
+ * failed and the renderer must fall back to the booth renderer. */
+export type KaraFunPreparedMedia = { path: string; fingerprint: string; accountScope: string; source: KaraFunSource; kit: KaraFunKit; scene: KaraFunScene | null; md5: string; bytes: number };
 export type KaraFunMediaProgress = { phase: 'authorizing' | 'downloading' | 'checking' | 'ready'; received: number; total: number | null };
 export class KaraFunMediaError extends Error {
   constructor(readonly code: 'cancelled' | 'unavailable' | 'invalid-media' | 'cache-unavailable' | 'cache-miss' | 'cleanup-required' | 'authorization-rejected', message: string) {
@@ -17,6 +20,13 @@ export class KaraFunMediaError extends Error {
 const invalid = () => new KaraFunMediaError('invalid-media', 'The KaraFun song was incomplete or could not be verified. Retry preparation.');
 const allowedCdn = (host: string) => ['karafun.com', 'recis.io', 'amazonaws.com'].some(domain => host === domain || host.endsWith('.' + domain));
 const maximumBytes = 128 * 1024 * 1024;
+
+/** The lenient full-fidelity scene model never interrupts preparation. A null
+ * result marks the recording for the booth renderer fallback. */
+const parseSceneQuietly = (xml: string | undefined): KaraFunScene | null => {
+  if (typeof xml !== 'string' || !xml) return null;
+  try { return parseKaraFunScene(xml); } catch { return null; }
+};
 
 function privateUrl(value: string): URL {
   try {
@@ -91,7 +101,7 @@ export class KaraFunMediaCache {
         if (descriptor.md5 && md5 !== descriptor.md5.toLowerCase()) return null;
         const fingerprint = createHash('sha256').update(data).digest('hex');
         const kit = (this.dependencies.parse ?? parseKaraFunKit)(data);
-        return { path, fingerprint, kit, accountScope: scope, source: { ...source }, md5, bytes: data.length };
+        return { path, fingerprint, kit, scene: parseSceneQuietly(kit.xml), accountScope: scope, source: { ...source }, md5, bytes: data.length };
       } catch (error) { aborted(signal); if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; return null; }
       finally { await file?.close().catch(() => {}); }
     };
@@ -169,6 +179,7 @@ export class KaraFunMediaCache {
       const fingerprint = sha256.digest('hex');
       if (createHash('sha256').update(data).digest('hex') !== fingerprint) throw invalid();
       const kit = (this.dependencies.parse ?? parseKaraFunKit)(data);
+      const scene = parseSceneQuietly(kit.xml);
       await output.close(); output = undefined;
       aborted(signal);
       let destination = canonical;
@@ -182,7 +193,7 @@ export class KaraFunMediaCache {
       }
       const committed = await lstat(destination);
       if (!committed.isFile() || committed.isSymbolicLink() || committed.dev !== identity.dev || committed.ino !== identity.ino) throw invalid();
-      published = { path: destination, fingerprint, kit, accountScope: scope, source: { ...source }, md5: digest, bytes: received };
+      published = { path: destination, fingerprint, kit, scene, accountScope: scope, source: { ...source }, md5: digest, bytes: received };
       report('ready', received, received); return published;
     } catch (error) {
       if (error instanceof KaraFunMediaError || error instanceof KaraFunAccountError) throw error;

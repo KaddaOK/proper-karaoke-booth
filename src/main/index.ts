@@ -191,6 +191,7 @@ import { parseHostPolicy } from './host-policy';
 import { KaraFunAccount } from './karafun-account';
 import { KaraFunSessionVault } from './karafun-session-vault';
 import { KaraFunHost } from './karafun-host';
+import { KaraFunDiagnosticBundles } from './karafun-diagnostics';
 import { PartyTymeAccount } from './partytyme-account';
 import { ProviderCredentialVault, ProviderReauthenticationMarker, readProviderCredentials } from './provider-credentials';
 import { PartyTymeHost } from './partytyme-host';
@@ -4414,11 +4415,18 @@ else {
     credentialStore: new ProviderCredentialVault(join(app.getPath('userData'), 'karafun-credentials.bin')),
     reauthentication: new ProviderReauthenticationMarker(join(app.getPath('userData'), 'karafun-reauthentication')),
   });
+  const karaFunBundles = new KaraFunDiagnosticBundles(() => join(app.getPath('userData'), 'karafun-diagnostics'));
   karaFunHost = new KaraFunHost(karaFunAccount, new KaraFunMediaCache(() => protectedMediaDirectory('karafun')), {
     lookupCatalogDuets: lookupKaraFunCatalogDuets,
     state: () => state, settings: () => settings, media: id => store.media(id), songSeenBefore: version => store.songSeenBefore(version),
     commit: (next, media = []) => { if (shuttingDown) throw new Error('The application is closing.'); store.save(next, media); installShowState(next); try { broadcast(); } catch { /* Durable success survives a closing view. */ } },
     failed: failedPreparation,
+    sceneFallback: () => { diagnostics?.record('karafun-scene-fallback'); },
+    sceneDiagnostic: record => {
+      diagnostics?.record('karafun-scene-diagnostic');
+      eventLog?.record('warning', 'KaraFun', 'A KaraFun kit contained unrecognized content. An inspection bundle was saved.', undefined, 'KaraFun');
+      karaFunBundles.record(record);
+    },
     changed: () => { if (host && !host.isDestroyed() && !shuttingDown) host.webContents.send('host:karafun-preparations', karaFunHost.status()); showAdvance.changed(); },
   });
   let karaFunSessionRevision = karaFunAccount.revision();

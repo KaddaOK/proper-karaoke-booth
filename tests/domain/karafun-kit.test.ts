@@ -38,6 +38,21 @@ test('KIT honors byte offsets and carries bounded art while ignoring uninterpret
   const parsed = parseKaraFunKit(wrapped.subarray(3, -3));
   assert.equal(parsed.artwork[0].mimeType, 'image/png'); assert.equal(parsed.stems.length, 1);
 });
+test('KIT extracts bounded font members by magic, resolves manifest labels and exposes the timing XML', () => {
+  const ttf = new Uint8Array([0, 1, 0, 0, 9, 9, 9, 9]);
+  const otf = new Uint8Array([0x4f, 0x54, 0x54, 0x4f, 1, 2, 3, 4]);
+  const woff = new Uint8Array([0x77, 0x4f, 0x46, 0x46, 5, 6, 7, 8]);
+  const woff2 = new Uint8Array([0x77, 0x4f, 0x46, 0x32, 1, 2, 3, 4]);
+  const manifest = encode('<?xml version="1.0"?><root><files><file index="7" label="ins.ogg"/><file index="10" label="Capture_it.ttf"/></files><karaoke duration="5"><page><line><word><syllabe><start>00:00:01,000</start><end>00:00:02,000</end><text>Test</text></syllabe></word></line></page></karaoke></root>');
+  const parsed = parseKaraFunKit(kit([[1, manifest], [7, ogg()], [10, ttf], [11, otf], [12, woff], [13, woff2], [14, encode('[preset00] visualizer preset bytes')]]));
+  assert.deepEqual(parsed.fonts.map(({ id, format }) => ({ id, format })), [
+    { id: 10, format: 'ttf' }, { id: 11, format: 'otf' }, { id: 12, format: 'woff' }, { id: 13, format: 'woff2' },
+  ]);
+  assert.equal(parsed.fonts[0].label, 'Capture_it.ttf'); assert.equal(parsed.fonts[1].label, null);
+  assert.deepEqual(parsed.fonts[0].data, ttf);
+  assert.equal(parsed.stems.length, 1);
+  assert.ok(parsed.xml.startsWith('<?xml') && parsed.xml.includes('<karaoke'), 'the raw timing XML is exposed for the scene parse and inspection bundle');
+});
 test('KIT rejects every truncation, trailing garbage, inconsistent totals and duplicate/unindexed stream IDs', () => {
   const complete = kit([[1, xml], [7, ogg()]]);
   for (let length = 0; length < complete.length; length++) assert.throws(() => parseKaraFunKit(complete.subarray(0, length)), KaraFunKitError, `prefix ${length}`);
@@ -61,6 +76,7 @@ test('KIT checks declared member/chunk/total/art/audio budgets before decoding',
   assert.throws(() => parseKaraFunKit(source, { memberBytes: xml.length - 1 }), { code: 'container-limit' });
   assert.throws(() => parseKaraFunKit(kit([[1, xml], [7, ogg()], [4, ogg()]]), { audioMembers: 1 }), { code: 'container-limit' });
   assert.throws(() => parseKaraFunKit(kit([[1, xml], [7, ogg()], [8, new Uint8Array([255, 216, 255, 1, 2])]]), { artworkBytes: 4 }), { code: 'container-limit' });
+  assert.throws(() => parseKaraFunKit(kit([[1, xml], [7, ogg()], [10, new Uint8Array([0, 1, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8])]]), { fontBytes: 8 }), { code: 'container-limit' });
   for (const bytes of [NaN, 0, -1, Number.MAX_SAFE_INTEGER]) assert.throws(() => parseKaraFunKit(source, { bytes }), { code: 'container-limit' });
 });
 test('KIT rejects unsupported Ogg codecs, malformed first pages and incomplete packets before browser decode', () => {

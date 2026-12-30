@@ -5,10 +5,13 @@ import { randomUUID } from 'node:crypto';
 import { isVersionAllowed, orderedFuture, type ShowState, type Version } from '../domain';
 import { compileSongBlacklist } from '../domain/song-blacklist';
 import { karaFunRequest } from '../domain/karafun-request';
+import { karaFunCatalogNumber } from '../domain/karafun';
+import { capturedMetadataValue } from '../domain/metadata';
 import type { Settings } from '../domain/settings';
 import { karaFunAccountReady, type KaraFunPreparation, type KaraFunSearchReply, type KaraFunSong } from '../domain/karafun';
 import type { KaraFunSource } from '../domain/streaming-source';
 import type { KaraFunAccount } from './karafun-account';
+import type { KaraFunDiagnosticRecord } from './karafun-diagnostics';
 import { PlaybackPreparationPending } from './host-transport';
 import { KaraFunMediaCache, KaraFunMediaError, type KaraFunPreparedMedia } from './karafun-media';
 import { QueuedVideoDownloads } from './queued-video-downloads';
@@ -31,6 +34,8 @@ export class KaraFunHost {
     state(): ShowState; settings(): Settings; media(id: string): StoredMedia | undefined; songSeenBefore?(version: Version): boolean;
     commit(state: ShowState, media?: StoredMedia[]): void; changed(): void; failed?(versionId: string, reason: string): void;
     lookupCatalogDuets?(ids: readonly string[], signal: AbortSignal): Promise<ReadonlyMap<string, boolean>>;
+    /** The lenient scene parser reported anomalies (inspection bundle) or failed (booth renderer fallback). */
+    sceneDiagnostic?(record: KaraFunDiagnosticRecord): void; sceneFallback?(): void;
   }) {
     this.queue = new QueuedVideoDownloads(async id => { await this.prepare(id); return null; });
   }
@@ -155,6 +160,7 @@ export class KaraFunHost {
       if (!this.valid(id, source, revision, scope) || JSON.stringify(this.ports.media(id)) !== JSON.stringify(baseline)) throw new Error('The recording or account changed during preparation. Retry the song.');
       this.ports.commit(this.ports.state(), [{ id, path: prepared.path, fingerprint: prepared.fingerprint }]);
       this.prepared.set(id, prepared);
+      this.observeScene(prepared, id);
       this.account.playbackDownloadAccepted(revision, scope);
       while (this.prepared.size > 1 && (this.prepared.size > 2 || [...this.prepared.values()].reduce((sum, item) => sum + item.bytes, 0) > 128 * 1024 * 1024))
         this.prepared.delete(this.prepared.keys().next().value!);
@@ -166,6 +172,22 @@ export class KaraFunHost {
       }
       throw error;
     } finally { this.operations.delete(abort); }
+  }
+  /** Hand scene anomalies to the diagnostics ports. Never interrupts a show. */
+  private observeScene(prepared: KaraFunPreparedMedia, versionId: string): void {
+    try {
+      const scene = prepared.scene;
+      if (!scene) { this.ports.sceneFallback?.(); return; }
+      if (scene.diagnostics.length === 0) return;
+      const state = this.ports.state(), version = state.versions.find(item => item.id === versionId);
+      this.ports.sceneDiagnostic?.({
+        title: version?.title ?? '', artist: version?.artist ?? '',
+        catalogNumber: karaFunCatalogNumber(prepared.source) ?? capturedMetadataValue(version?.metadataFields, 'catalog number') ?? null,
+        songId: prepared.source.songId, catalog: prepared.source.catalog,
+        generation: state.playback?.generationId ?? null,
+        fingerprint: prepared.fingerprint, xml: prepared.kit.xml, diagnostics: scene.diagnostics,
+      });
+    } catch { /* Diagnostics must never interrupt a show. */ }
   }
   /** A fresh account descriptor authorizes each performance; a disk path never does. */
   async authorizeStart(id: string, pinned?: KaraFunPreparedMedia): Promise<KaraFunPreparedMedia> {

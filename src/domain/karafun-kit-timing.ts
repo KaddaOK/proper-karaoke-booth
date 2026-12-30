@@ -30,12 +30,13 @@ export class KaraFunKitError extends Error {
 }
 export type KaraFunTimingLimits = { xmlBytes: number; nodes: number; depth: number; attributes: number; syllables: number; textLength: number };
 export const KARAFUN_TIMING_LIMITS: Readonly<KaraFunTimingLimits> = Object.freeze({ xmlBytes: 8 * 1024 * 1024, nodes: 150_000, depth: 40, attributes: 64, syllables: 40_000, textLength: 8192 });
-type Element = { name: string; attributes: Record<string, string>; children: Element[]; content: (string | Element)[] };
+export type KaraFunXmlElement = { name: string; attributes: Record<string, string>; children: KaraFunXmlElement[]; content: (string | KaraFunXmlElement)[] };
+type Element = KaraFunXmlElement;
 const MAX_SECONDS = 24 * 60 * 60;
 function fail(): never { throw new KaraFunKitError('invalid-timing', 'The KaraFun timing data is invalid or unsupported.'); }
 function tooLarge(): never { throw new KaraFunKitError('timing-limit', 'The KaraFun timing data exceeds the supported limits.'); }
 
-function effectiveLimits(overrides: Partial<KaraFunTimingLimits>): KaraFunTimingLimits {
+export function resolveKaraFunTimingLimits(overrides: Partial<KaraFunTimingLimits>): KaraFunTimingLimits {
   const limits = { ...KARAFUN_TIMING_LIMITS, ...overrides };
   for (const key of Object.keys(KARAFUN_TIMING_LIMITS) as (keyof KaraFunTimingLimits)[])
     if (!Number.isSafeInteger(limits[key]) || limits[key] < 1 || limits[key] > KARAFUN_TIMING_LIMITS[key]) tooLarge();
@@ -43,7 +44,7 @@ function effectiveLimits(overrides: Partial<KaraFunTimingLimits>): KaraFunTiming
 }
 
 /** Strict SAX parsing has no external entity resolver; reject DTDs before use. */
-function readXml(xml: string, limits: KaraFunTimingLimits): Element {
+export function readKaraFunXml(xml: string, limits: KaraFunTimingLimits): KaraFunXmlElement {
   if (typeof xml !== 'string') fail();
   if (xml.length > limits.xmlBytes || new TextEncoder().encode(xml).byteLength > limits.xmlBytes) tooLarge();
   const stack: Element[] = [];
@@ -137,7 +138,7 @@ export function describeKaraFunStemLabel(label: string, caption: string | null =
 }
 
 export function parseKaraFunTiming(xml: string, overrides: Partial<KaraFunTimingLimits> = {}): KaraFunTiming {
-  const limits = effectiveLimits(overrides), document = readXml(xml, limits);
+  const limits = resolveKaraFunTimingLimits(overrides), document = readKaraFunXml(xml, limits);
   const karaoke = document.name === 'karaoke' ? document : child(document, 'karaoke');
   if (!karaoke) fail();
   const files: KaraFunFileLabel[] = [], fileIds = new Set<number>();

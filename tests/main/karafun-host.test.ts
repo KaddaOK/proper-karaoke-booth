@@ -5,6 +5,8 @@ import { applyCommand, createInitialState, type ShowState } from '../../src/doma
 import { DEFAULT_SETTINGS, type Settings } from '../../src/domain/settings';
 import type { KaraFunSong } from '../../src/domain/karafun';
 import { KaraFunMediaError, type KaraFunMediaCache, type KaraFunPreparedMedia } from '../../src/main/karafun-media';
+import type { KaraFunDiagnosticRecord } from '../../src/main/karafun-diagnostics';
+import type { KaraFunScene } from '../../src/domain/karafun-scene';
 import type { KaraFunSource } from '../../src/domain/streaming-source';
 import type { StoredMedia } from '../../src/main/store';
 
@@ -13,7 +15,9 @@ async function until(check: () => boolean): Promise<void> { for (let attempt = 0
 function deferred() { let resolve!: () => void; const promise = new Promise<void>(done => { resolve = done; }); return { promise, resolve }; }
 const song: KaraFunSong = { catalog: 'catalog', songId: '6229', title: 'Synthetic title', artist: 'Synthetic artist', durationSeconds: 20, explicit: false };
 const firstScope = 'a'.repeat(64), secondScope = 'b'.repeat(64), hash = 'c'.repeat(32);
-function fixture(lookupCatalogDuets?: (ids: readonly string[], signal: AbortSignal) => Promise<ReadonlyMap<string, boolean>>) {
+function fixture(lookupCatalogDuets?: (ids: readonly string[], signal: AbortSignal) => Promise<ReadonlyMap<string, boolean>>, hooks?: {
+  scene?: KaraFunScene | null; sceneDiagnostic?: (record: KaraFunDiagnosticRecord) => void; sceneFallback?: () => void;
+}) {
   let state: ShowState = createInitialState('show', 'epoch'), settings: Settings = structuredClone(DEFAULT_SETTINGS);
   state.singers.push({ id: 's', name: 'Synthetic singer' });
   let revision = 1, scope = firstScope, connected = true, commitError = false;
@@ -51,11 +55,12 @@ function fixture(lookupCatalogDuets?: (ids: readonly string[], signal: AbortSign
     await beforePublish(call, options.signal);
     if (options.signal.aborted) throw new Error('Preparation was cancelled.');
     options.progress({ phase: 'ready', received: 100, total: 100 });
-    const prepared = { source: { ...source }, accountScope, path: `/private/${accountScope}/${source.catalog}-${source.songId}.kit`, fingerprint: 'd'.repeat(64), md5: descriptor.md5, bytes: descriptor.expectedBytes || 100, kit: { timing: { durationSeconds: 20 }, stems: [] } } as unknown as KaraFunPreparedMedia;
+    const prepared = { source: { ...source }, accountScope, path: `/private/${accountScope}/${source.catalog}-${source.songId}.kit`, fingerprint: 'd'.repeat(64), md5: descriptor.md5, bytes: descriptor.expectedBytes || 100, kit: { timing: { durationSeconds: 20 }, stems: [], xml: '<kit><text/></kit>' }, scene: hooks?.scene ?? null } as unknown as KaraFunPreparedMedia;
     disk.set(diskKey, prepared); return prepared;
   } } as unknown as KaraFunMediaCache;
   const host = new KaraFunHost(account as never, cache, {
     state: () => state, settings: () => settings, media: id => media.get(id), changed: () => {}, lookupCatalogDuets,
+    sceneDiagnostic: hooks?.sceneDiagnostic, sceneFallback: hooks?.sceneFallback,
     commit: (next, updates = []) => { if (commitError) throw new Error('Durable save failed.'); commits++; state = next; for (const update of updates) media.set(update.id, update); },
   });
   const request = async (requestId = 'r') => {
@@ -296,4 +301,41 @@ test('invalidating source discovery clears old receipts without cancelling queue
   assert.equal(f.host.request({searchId: found.searchId, songId: song.songId, catalog: song.catalog, singerId: 's', requestId: 'stale'}).ok, false);
   preparation.resolve(); await until(() => f.media.has(queued.versionId!));
   assert.equal(f.state().requests.length, 1);
+});
+
+test('scene anomalies reach the diagnostics port with show metadata, catalog number and raw XML', async t => {
+  const records: KaraFunDiagnosticRecord[] = [];
+  const scene = { diagnostics: [{ code: 'scene-unknown-command', element: 'text', detail: 'unknown command' }] } as unknown as KaraFunScene;
+  const f = fixture(undefined, { scene, sceneDiagnostic: record => records.push(record) }); t.after(() => f.host.shutdown());
+  const queued = await f.request(); assert.equal(queued.ok, true);
+  await until(() => f.media.has(queued.versionId!));
+  assert.equal(records.length, 1);
+  const record = records[0];
+  assert.equal(record.title, song.title); assert.equal(record.artist, song.artist);
+  assert.equal(record.catalogNumber, 'KV-6229');
+  assert.equal(record.songId, song.songId); assert.equal(record.catalog, song.catalog);
+  assert.equal(record.xml, '<kit><text/></kit>'); assert.equal(record.fingerprint, 'd'.repeat(64));
+  assert.deepEqual(record.diagnostics, [{ code: 'scene-unknown-command', element: 'text', detail: 'unknown command' }]);
+});
+test('a clean scene neither records diagnostics nor triggers the booth fallback', async t => {
+  const records: KaraFunDiagnosticRecord[] = []; let fallbacks = 0;
+  const scene = { diagnostics: [] } as unknown as KaraFunScene;
+  const f = fixture(undefined, { scene, sceneDiagnostic: record => records.push(record), sceneFallback: () => { fallbacks++; } });
+  t.after(() => f.host.shutdown());
+  const queued = await f.request(); assert.equal(queued.ok, true);
+  await until(() => f.media.has(queued.versionId!));
+  assert.equal(records.length, 0); assert.equal(fallbacks, 0);
+});
+test('a missing scene model reports the booth fallback exactly once per preparation', async t => {
+  let fallbacks = 0;
+  const f = fixture(undefined, { scene: null, sceneFallback: () => { fallbacks++; } }); t.after(() => f.host.shutdown());
+  const queued = await f.request(); assert.equal(queued.ok, true);
+  await until(() => f.media.has(queued.versionId!));
+  assert.equal(fallbacks, 1);
+});
+test('a failing diagnostics port never interrupts preparation or the durable commit', async t => {
+  const f = fixture(undefined, { scene: null, sceneFallback: () => { throw new Error('port failure'); } }); t.after(() => f.host.shutdown());
+  const queued = await f.request(); assert.equal(queued.ok, true);
+  await until(() => f.media.has(queued.versionId!));
+  assert.equal(f.state().requests[0].status, 'accepted'); assert.equal(f.state().playback, null);
 });
