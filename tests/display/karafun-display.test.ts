@@ -225,6 +225,16 @@ test('native display isolates video events, serializes recovery, seeks, and cann
     await publish({ ...view(full), karafunRenderer: 'booth' }); tickFrame();
     await publish({ ...view(full), karafunRenderer: 'full' }); tickFrame();
     assert.ok(fetchUrls.filter(url => url === 'tpv-media://karafun-asset/full-gen/7').length >= 2, 're-enabling the painter re-primes');
+    // The full-fidelity canvas covers the backdrop, so its video stays paused
+    // while hidden and resumes only when the booth layout becomes visible again.
+    const fullWithBackdrop = { ...full, backdropSrc: 'tpv-media://lyric-backdrop/full-gen' };
+    await publish({ ...view(fullWithBackdrop), karafunRenderer: 'booth' }); tickFrame();
+    assert.equal(backdrop.paused, false, 'the booth layout plays its backdrop');
+    await publish({ ...view(fullWithBackdrop), karafunRenderer: 'full' }); tickFrame();
+    assert.equal(backdrop.paused, true, 'the full-fidelity canvas hides the backdrop video');
+    await publish(view(fullWithBackdrop)); tickFrame();
+    assert.equal(backdrop.paused, false, 'returning to the booth layout resumes the backdrop');
+    await publish(view(full)); tickFrame();
     await publish(view({ ...common, generation: 'new-video', kind: 'video' }));
     assert.equal(context.gains[0].gain.value, 0); assert.equal(video.paused, false); assert.equal(backdrop.paused, true);
     assert.equal(kitImage.hidden, true); assert.equal(stage.style.backgroundColor, '');

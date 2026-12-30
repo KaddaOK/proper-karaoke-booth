@@ -437,6 +437,30 @@ speedSelect.addEventListener('change', () => { /* read every frame */ });
 aspectSelect.addEventListener('change', () => { /* read every frame */ });
 reducedInput.addEventListener('change', () => { /* read every frame */ });
 
+// Synchronous frame-time probe for perf runs: warms each loaded preset with
+// one unmeasured frame, then paints the requested frames at an explicit canvas
+// size and returns the per-frame durations in milliseconds. A one-pixel
+// readback flushes the deferred rasterization pipeline, so the durations
+// include real paint work instead of only command recording. Callable from
+// the console (or a driver script) as karafunPreviewPerf(width, height, pixelRatio, frames).
+function perfProbe(width: number, height: number, pixelRatio: number, frames: number): number[] {
+  const context = canvas.getContext('2d');
+  const durations: number[] = [];
+  for (const preset of presets) {
+    preset.images.use(preset.name);
+    primeKaraFunSceneImages(preset.images, preset.scene);
+    paintKaraFunFull(canvas, preset.scene, preset.duration / 2, { width, height, pixelRatio, images: preset.images });
+    for (let i = 0; i < frames; i++) {
+      const started = performance.now();
+      paintKaraFunFull(canvas, preset.scene, (i / frames) * preset.duration, { width, height, pixelRatio, images: preset.images });
+      context?.getImageData(0, 0, 1, 1);
+      durations.push(performance.now() - started);
+    }
+  }
+  return durations;
+}
+(globalThis as unknown as { karafunPreviewPerf?: typeof perfProbe }).karafunPreviewPerf = perfProbe;
+
 rebuildSceneSelect();
 applyPreset();
 globalThis.requestAnimationFrame(tick);

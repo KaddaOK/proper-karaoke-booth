@@ -419,7 +419,7 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
           </> },
     ] },
     { id: 'displays', title: 'Displays', topics: [
-        { id: 'singer-display', title: 'Singer Display', keywords: 'open fullscreen full screen singer display screen port browsers LAN local network share show next singers lyrics backdrop CDG LRC MP4 video booth name logo banner size overlay between songs intermission full queue totals points songs sung karafun colors provider pink native', controls: <>
+        { id: 'singer-display', title: 'Singer Display', keywords: 'open fullscreen full screen singer display screen port browsers LAN local network share show next singers lyrics backdrop CDG LRC MP4 video booth name logo banner size overlay between songs intermission full queue totals points songs sung karafun colors provider pink native karafun rendering painter scene full fidelity', controls: <>
           <SingerDisplayActions bridge={window.tpv.queueDisplay} />
           <div className="settings-control-help">
             <label className="settings-check"><input type="checkbox" checked={draft.singerScreenEnabled} onChange={event => setDraft({ ...draft, singerScreenEnabled: event.target.checked })} /> Share the singer screen with browsers on the local network</label>
@@ -441,6 +441,13 @@ export function SettingsDialog({ value, path, shortcutsPath, shortcuts, libraryC
             <SingerIntermissionSettings value={draft} onChange={patch => setDraft(current => ({ ...current, ...patch }))} />
             <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.singerDisplayFullscreen} onChange={event => setDraft({ ...draft, singerDisplayFullscreen: event.target.checked })} /> Open singer display fullscreen</label><SettingsHelp label="Fullscreen singer display help" text="Open the separate singer window fullscreen on its saved display." /></div>
             <div className="settings-inline-help"><label className="settings-check"><input type="checkbox" checked={draft.preserveKaraFunColors} onChange={event => setDraft({ ...draft, preserveKaraFunColors: event.target.checked })} /> Use KaraFun lyric colors</label><SettingsHelp label="KaraFun lyric colors help" text="Keep the lyric colors provided by KaraFun on native songs instead of Booth pink for the primary singer. Portable kit songs always keep their provided colors." /></div>
+            <div className="settings-field">
+              <div className="settings-control-help"><label htmlFor="karafun-renderer">KaraFun Rendering</label>
+                <SettingsHelp label="KaraFun rendering help" text="How native KaraFun songs draw on the singer display: the established booth layout, or the full-fidelity scene painter that recreates the kit's background colors, images and lyric effects. The full-fidelity painter is experimental; portable kits always use the booth layout." /></div>
+              <select id="karafun-renderer" value={draft.karafunRenderer} onChange={event => setDraft({ ...draft, karafunRenderer: event.target.value as Settings['karafunRenderer'] })}>
+                <option value="booth">Booth Layout</option><option value="full">Full-Fidelity Scene Painter</option>
+              </select>
+            </div>
             <SingerBrandingSettings value={draft} onChange={setDraft} />
           </> },
         { id: 'queue-display', title: 'Queue Display', keywords: 'queue screen singer venue TV separate window monitor upcoming audience queue all singers totals show points songs sung larger text cycle pages countdown next singer turn move fullscreen full screen',

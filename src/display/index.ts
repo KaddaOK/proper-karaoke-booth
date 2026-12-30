@@ -71,6 +71,9 @@ const backdrop = document.querySelector<HTMLVideoElement>('#karafun-backdrop');
 const kitImage = document.querySelector<HTMLImageElement>('#tpvkit-backdrop');
 const nativeStage = document.querySelector<HTMLElement>('main');
 let kitBackdropPlayRequested = false;
+// Set only by the full-fidelity pause below, so returning to the booth layout
+// resumes exactly the backdrop playback that pause took away.
+let backdropPausedForFullRenderer = false;
 let current: PlaybackState | null = null;
 let outputPreference = '';
 let updateSequence = 0;
@@ -143,6 +146,7 @@ function nativeEvent(event: KaraFunPlayerEvent): void {
 }
 function clearNativeBackdrop(): void {
   kitBackdropPlayRequested = false;
+  backdropPausedForFullRenderer = false;
   if (backdrop) {
     backdrop.muted = true; backdrop.pause(); backdrop.removeAttribute('src'); backdrop.removeAttribute('data-tpvkit-cdg'); backdrop.load();
   }
@@ -217,8 +221,17 @@ function nativeVisuals(state: NativePlayback): void {
     backdrop.muted = true; backdrop.volume = 0; backdrop.loop = true;
     if (state.backdropSrc && backdrop.getAttribute('src') !== state.backdropSrc) {
       backdrop.src = state.backdropSrc; backdrop.load();
-      void backdrop.play().catch(() => { /* A silent optional backdrop must not interrupt the song. */ });
+      if (!fullRenderer) void backdrop.play().catch(() => { /* A silent optional backdrop must not interrupt the song. */ });
     } else if (!state.backdropSrc && backdrop.hasAttribute('src')) { backdrop.pause(); backdrop.removeAttribute('src'); backdrop.load(); }
+    // The full-fidelity canvas covers the backdrop, so keep it paused while
+    // hidden and resume only the playback this pause took away.
+    if (fullRenderer) {
+      if (!backdrop.paused) backdrop.pause();
+      backdropPausedForFullRenderer = true;
+    } else if (backdropPausedForFullRenderer) {
+      backdropPausedForFullRenderer = false;
+      if (backdrop.paused && backdrop.hasAttribute('src')) void backdrop.play().catch(() => { /* A silent optional backdrop must not interrupt the song. */ });
+    }
   }
   if (lyrics && nativeAnimation === null) animateNativeLyrics();
 }
