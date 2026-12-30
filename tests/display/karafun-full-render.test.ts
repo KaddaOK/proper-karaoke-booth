@@ -1,0 +1,265 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { paintKaraFunFull, KaraFunSceneImages } from '../../src/display/karafun-full-render';
+import { parseKaraFunScene } from '../../src/domain/karafun-scene';
+
+// ── Test harness ──────────────────────────────────────────────────────────────
+
+type Op =
+  | { op: 'setTransform'; values: number[] }
+  | { op: 'clear' }
+  | { op: 'translate'; x: number; y: number }
+  | { op: 'fill'; color: string; alpha: number; composite: string; width: number; height: number }
+  | { op: 'fillText'; text: string; x: number; y: number; color: string; alpha: number; font: string }
+  | { op: 'strokeText'; text: string; color: string; lineWidth: number }
+  | { op: 'image'; label: string; alpha: number; composite: string };
+
+class FakeContext {
+  readonly ops: Op[] = [];
+  font = '';
+  fillStyle = '';
+  strokeStyle = '';
+  lineJoin = '';
+  textAlign = '';
+  textBaseline = '';
+  globalAlpha = 1;
+  globalCompositeOperation = 'source-over';
+  lineWidth = 1;
+  private stack: Array<{ alpha: number; composite: string; fill: string; stroke: string; lineWidth: number }> = [];
+
+  setTransform(a: number, _b: number, _c: number, _d: number, e: number, f: number): void {
+    this.ops.push({ op: 'setTransform', values: [a, 0, 0, a, e, f] });
+  }
+  clearRect(): void { this.ops.push({ op: 'clear' }); }
+  save(): void {
+    this.stack.push({ alpha: this.globalAlpha, composite: this.globalCompositeOperation, fill: this.fillStyle, stroke: this.strokeStyle, lineWidth: this.lineWidth });
+  }
+  restore(): void {
+    const s = this.stack.pop();
+    if (!s) return;
+    this.globalAlpha = s.alpha;
+    this.globalCompositeOperation = s.composite;
+    this.fillStyle = s.fill;
+    this.strokeStyle = s.stroke;
+    this.lineWidth = s.lineWidth;
+  }
+  fillRect(_x: number, _y: number, width: number, height: number): void {
+    this.ops.push({ op: 'fill', color: String(this.fillStyle), alpha: this.globalAlpha, composite: this.globalCompositeOperation, width, height });
+  }
+  translate(x: number, y: number): void { this.ops.push({ op: 'translate', x, y }); }
+  scale(_x: number, _y: number): void { /* not needed for assertions */ }
+  fillText(text: string, x: number, y: number): void {
+    this.ops.push({ op: 'fillText', text, x, y, color: String(this.fillStyle), alpha: this.globalAlpha, font: this.font });
+  }
+  strokeText(text: string, _x: number, _y: number): void {
+    this.ops.push({ op: 'strokeText', text, color: String(this.strokeStyle), lineWidth: this.lineWidth });
+  }
+  drawImage(bitmap: { label?: string }, _dx: number, _dy: number): void {
+    this.ops.push({ op: 'image', label: bitmap.label ?? '', alpha: this.globalAlpha, composite: this.globalCompositeOperation });
+  }
+}
+
+function fakeCanvas(width: number, height: number, context: FakeContext | null): HTMLCanvasElement {
+  return {
+    width,
+    height,
+    clientWidth: width,
+    clientHeight: height,
+    getContext: (kind: string) => (kind === '2d' ? context : null),
+  } as unknown as HTMLCanvasElement;
+}
+
+const sceneXml = (karaokeInside: string, effects: string) => parseKaraFunScene(
+  `<root><karaoke version="1.0" producer="Recisio" duration="100">${karaokeInside}</karaoke>` +
+  `<files><file index="0" label="bg.jpg"/><file index="1" label="near.jpg"/></files>${effects}</root>`,
+);
+
+const bitmap = (label: string) => ({ width: 100, height: 50, label }) as unknown as ImageBitmap;
+const bitmaps: Record<string, ImageBitmap> = {
+  'bg.jpg': bitmap('bg.jpg'),
+  'near.jpg': bitmap('near.jpg'),
+};
+const resolveImages = { resolve: (label: string) => bitmaps[label] ?? null };
+
+// ── Canvas mapping ────────────────────────────────────────────────────────────
+
+test('painter maps the 640x480 scene into the canvas with a centered contain letterbox', () => {
+  const scene = sceneXml('', '');
+
+  // 16:9 canvas: scene fits by height, bars on the sides.
+  const wide = new FakeContext();
+  paintKaraFunFull(fakeCanvas(960, 540, wide), scene, 0);
+  const transforms = wide.ops.filter(op => op.op === 'setTransform').map(op => (op as Extract<Op, { op: 'setTransform' }>).values);
+  assert.deepEqual(transforms[0], [1, 0, 0, 1, 0, 0]);
+  assert.deepEqual(transforms[1], [1.125, 0, 0, 1.125, 120, 0]);
+
+  // 4:3 canvas: exact fit, no bars.
+  const exact = new FakeContext();
+  paintKaraFunFull(fakeCanvas(640, 480, exact), scene, 0);
+  const exactTransforms = exact.ops.filter(op => op.op === 'setTransform').map(op => (op as Extract<Op, { op: 'setTransform' }>).values);
+  assert.deepEqual(exactTransforms[1], [1, 0, 0, 1, 0, 0]);
+
+  // Taller-than-4:3 canvas: scene fits by width, bars top and bottom.
+  const tall = new FakeContext();
+  paintKaraFunFull(fakeCanvas(800, 600, tall), scene, 0);
+  const scale = 800 / 640;
+  const tallTransforms = tall.ops.filter(op => op.op === 'setTransform').map(op => (op as Extract<Op, { op: 'setTransform' }>).values);
+  assert.deepEqual(tallTransforms[1], [scale, 0, 0, scale, 0, (600 - 480 * scale) / 2]);
+});
+
+test('painter caps the device pixel ratio at 2', () => {
+  const canvas = fakeCanvas(640, 480, new FakeContext());
+  paintKaraFunFull(canvas, sceneXml('', ''), 0, { pixelRatio: 3 });
+  assert.equal(canvas.width, 1280);
+  assert.equal(canvas.height, 960);
+});
+
+test('painter is a no-op when the canvas has no 2d context', () => {
+  assert.doesNotThrow(() => paintKaraFunFull(fakeCanvas(640, 480, null), sceneXml('', ''), 0));
+});
+
+// ── Background ────────────────────────────────────────────────────────────────
+
+test('painter lays a neutral base and replaces it with the kit background color', () => {
+  const scene = sceneXml('<event id="1"><start>00:00:00,000</start><bgcolor>#204060</bgcolor></event>', '');
+  const context = new FakeContext();
+  paintKaraFunFull(fakeCanvas(640, 480, context), scene, 1, { images: resolveImages });
+  const fills = context.ops.filter(op => op.op === 'fill') as Array<Extract<Op, { op: 'fill' }>>;
+  assert.equal(fills[0].color, '#000000');
+  assert.equal(fills[0].width, 640);
+  assert.equal(fills[1].color, '#204060FF');
+  assert.equal(fills[1].width, 640);
+  assert.equal(fills[1].height, 480);
+});
+
+test('painter keeps the neutral base when the kit declares no background event', () => {
+  const context = new FakeContext();
+  paintKaraFunFull(fakeCanvas(640, 480, context), sceneXml('', ''), 1, { images: resolveImages });
+  const fills = context.ops.filter(op => op.op === 'fill') as Array<Extract<Op, { op: 'fill' }>>;
+  assert.deepEqual(fills.map(fill => fill.color), ['#000000']);
+});
+
+// ── Images ────────────────────────────────────────────────────────────────────
+
+test('painter draws image layers farthest first and honors additive blending', () => {
+  const scene = sceneXml('',
+    '<effect><id>51</id><enabled>-1</enabled><depth>500</depth>' +
+    '<anim0>0|ChgBgImg:LibImage=bg.jpg,Effect=NoTransition,TransitionTime=0,TransType=Linear</anim0></effect>' +
+    '<effect><id>52</id><enabled>-1</enabled><depth>-300</depth><alphablending>Additive</alphablending>' +
+    '<anim0>0|ChgBgImg:LibImage=near.jpg,Effect=NoTransition,TransitionTime=0,TransType=Linear</anim0></effect>');
+  const context = new FakeContext();
+  paintKaraFunFull(fakeCanvas(640, 480, context), scene, 0.5, { images: resolveImages });
+  const images = context.ops.filter(op => op.op === 'image') as Array<Extract<Op, { op: 'image' }>>;
+  assert.deepEqual(images.map(image => image.label), ['bg.jpg', 'near.jpg']);
+  assert.equal(images[1].composite, 'lighter');
+  assert.equal(images[0].composite, 'source-over');
+});
+
+test('painter slides an entering image one scene width and eases it into place', () => {
+  const scene = sceneXml('',
+    '<effect><id>51</id><enabled>-1</enabled>' +
+    '<anim0>100|ChgBgImg:LibImage=bg.jpg,Effect=MoveLeft,TransitionTime=1,TransType=Linear</anim0></effect>');
+  const context = new FakeContext();
+  // Mid-transition: the image center is half a scene width right of its home.
+  paintKaraFunFull(fakeCanvas(640, 480, context), scene, 1.5, { images: resolveImages });
+  const moves = context.ops.filter(op => op.op === 'translate') as Array<Extract<Op, { op: 'translate' }>>;
+  assert.ok(moves.some(move => Math.abs(move.x - 640) < 0.001 && Math.abs(move.y - 240) < 0.001));
+});
+
+test('painter skips image references that do not resolve', () => {
+  const scene = sceneXml('',
+    '<effect><id>51</id><enabled>-1</enabled>' +
+    '<anim0>0|ChgBgImg:LibImage=missing.jpg,Effect=NoTransition,TransitionTime=0,TransType=Linear</anim0></effect>');
+  const context = new FakeContext();
+  paintKaraFunFull(fakeCanvas(640, 480, context), scene, 0.5, { images: resolveImages });
+  assert.equal(context.ops.some(op => op.op === 'image'), false);
+});
+
+// ── Text ──────────────────────────────────────────────────────────────────────
+
+test('painter draws syllables with their face, fill and outline', () => {
+  const scene = sceneXml('',
+    '<effect><id>1</id><enabled>-1</enabled>' +
+    '<sync0>5</sync0><font>F.ttf*28</font><textcount>1</textcount><text0>hi</text0>' +
+    '<activecolor>FF0000</activecolor><framecolor>FFFFFF</framecolor></effect>');
+  const context = new FakeContext();
+  paintKaraFunFull(fakeCanvas(640, 480, context), scene, 1, { images: resolveImages });
+  const strokes = context.ops.filter(op => op.op === 'strokeText') as Array<Extract<Op, { op: 'strokeText' }>>;
+  const fills = context.ops.filter(op => op.op === 'fillText') as Array<Extract<Op, { op: 'fillText' }>>;
+  assert.equal(strokes.length, 1);
+  assert.equal(strokes[0].color, '#FFFFFFFF');
+  assert.equal(strokes[0].lineWidth, 28 * 0.04);
+  assert.equal(fills.length, 1);
+  assert.equal(fills[0].text, 'hi');
+  assert.equal(fills[0].color, '#FF0000FF');
+  assert.equal(fills[0].font, '28px "F.ttf", Arial, sans-serif');
+});
+
+// ── Reduced motion ────────────────────────────────────────────────────────────
+
+test('painter under reduced motion drops images, flashes and grades', () => {
+  const scene = sceneXml(
+    '<event id="1"><start>00:00:00,000</start><bump/></event>',
+    '<effect><id>51</id><enabled>-1</enabled>' +
+    '<anim0>0|ChgBgImg:LibImage=bg.jpg,Effect=MoveLeft,TransitionTime=2,TransType=Linear</anim0></effect>');
+  const context = new FakeContext();
+  paintKaraFunFull(fakeCanvas(640, 480, context), scene, 0.1, { reducedMotion: true, images: resolveImages });
+  assert.equal(context.ops.some(op => op.op === 'image'), false);
+  // Only the neutral base fill remains — no flash, no grade.
+  const fills = context.ops.filter(op => op.op === 'fill') as Array<Extract<Op, { op: 'fill' }>>;
+  assert.deepEqual(fills.map(fill => fill.color), ['#000000']);
+});
+
+// ── Image cache ───────────────────────────────────────────────────────────────
+
+test('scene image cache serves decoded bitmaps and drops them on generation change', async () => {
+  const closed: string[] = [];
+  const fetches: string[] = [];
+  const source = {
+    fetchBytes: async (label: string) => {
+      fetches.push(label);
+      return new Uint8Array([1, 2, 3]).buffer;
+    },
+  };
+  const images = new KaraFunSceneImages(source);
+  const createImageBitmap = async (blob: Blob) => ({ width: 2, height: 2, close: () => closed.push('bitmap') }) as unknown as ImageBitmap;
+  const originalCreate = globalThis.createImageBitmap;
+  globalThis.createImageBitmap = createImageBitmap as typeof globalThis.createImageBitmap;
+  try {
+    images.use('gen-1');
+    const first = await images.load('bg.jpg');
+    assert.ok(first);
+    // Second load is a cache hit; the source is fetched once.
+    assert.equal(await images.load('bg.jpg'), first);
+    assert.deepEqual(fetches, ['bg.jpg']);
+    assert.equal(images.resolve('bg.jpg'), first);
+
+    // A generation change drops (and closes) every cached bitmap.
+    images.use('gen-2');
+    assert.deepEqual(closed, ['bitmap']);
+    assert.equal(images.resolve('bg.jpg'), null);
+    const second = await images.load('bg.jpg');
+    assert.ok(second && second !== first);
+  } finally {
+    globalThis.createImageBitmap = originalCreate;
+  }
+});
+
+test('scene image cache discards loads that settle after a generation change', async () => {
+  let resolveFetch: ((value: ArrayBuffer) => void) | null = null;
+  const images = new KaraFunSceneImages({
+    fetchBytes: () => new Promise<ArrayBuffer>(resolve => { resolveFetch = resolve; }),
+  });
+  const originalCreate = globalThis.createImageBitmap;
+  globalThis.createImageBitmap = (async () => ({ width: 1, height: 1, close: () => {} })) as typeof globalThis.createImageBitmap;
+  try {
+    images.use('gen-1');
+    const load = images.load('bg.jpg');
+    images.use('gen-2'); // generation changes while the fetch is in flight
+    resolveFetch!(new Uint8Array([1]).buffer);
+    assert.equal(await load, null);
+    assert.equal(images.resolve('bg.jpg'), null);
+  } finally {
+    globalThis.createImageBitmap = originalCreate;
+  }
+});

@@ -9,7 +9,9 @@ import { createPhotoOverlay } from './photo-overlay';
 import { mediaFailure, playFailure, type MediaFailure } from './media-error';
 import { KaraFunPlayer, type KaraFunPlayerEvent, type KaraFunStemSource } from './karafun-player';
 import { paintKaraFunLyrics } from './karafun-lyrics';
+import { paintKaraFunFull } from './karafun-full-render';
 import type { KaraFunTiming } from '../domain/karafun-kit-timing';
+import type { KaraFunScene } from '../domain/karafun-scene';
 import type { TpvKitTiming } from '../domain/tpvkit-timing';
 import type { KaraFunStemVolumes } from '../domain/karafun-mix';
 import { createSingerDisplayBranding, type SingerDisplayBranding } from './branding';
@@ -21,10 +23,10 @@ import type { SingerQueueDisplayState } from '../shared/singer-queue-display';
 import type { AudioRouteChange } from '../shared/audio-route-notice';
 import { SingerQueueBoard } from './singer-queue';
 type PlaybackCommon = { generation: string; src: string; status: 'playing' | 'paused'; singer: string; title: string; position: number; volume: number; outputId: string };
-type NativePlayback = PlaybackCommon & { kind: 'karafun' | 'tpvkit'; karaFun: { timing: KaraFunTiming | TpvKitTiming; durationSeconds: number; stems: KaraFunStemSource[]; stemVolumes: KaraFunStemVolumes }; backdropSrc: string | null; backdropKind?: 'image' | 'video' | 'cdg'; backdropLoop?: boolean };
+type NativePlayback = PlaybackCommon & { kind: 'karafun' | 'tpvkit'; karaFun: { timing: KaraFunTiming | TpvKitTiming; durationSeconds: number; stems: KaraFunStemSource[]; stemVolumes: KaraFunStemVolumes; scene?: KaraFunScene | null }; backdropSrc: string | null; backdropKind?: 'image' | 'video' | 'cdg'; backdropLoop?: boolean };
 type PlaybackState = PlaybackCommon & { kind?: 'video' } | NativePlayback;
 const isNative = (state: PlaybackState | null): state is NativePlayback => state?.kind === 'karafun' || state?.kind === 'tpvkit';
-type DisplayState = { playback: PlaybackState | null; externalPlayback?: { title: string; singer: string }; next: string[]; logo: string | null; branding?: SingerDisplayBranding; shortcuts: Shortcuts; bumperVolume: number; applauseVolume: number; outputId?: string; fontFamily?: AppearanceFont; preserveKaraFunColors?: boolean; roomQrUrl?: string | null; roomQrTheme?: BoothTheme; adjustment?: DisplayTrackAdjustment; queue?: SingerQueueDisplayState };
+type DisplayState = { playback: PlaybackState | null; externalPlayback?: { title: string; singer: string }; next: string[]; logo: string | null; branding?: SingerDisplayBranding; shortcuts: Shortcuts; bumperVolume: number; applauseVolume: number; outputId?: string; fontFamily?: AppearanceFont; preserveKaraFunColors?: boolean; karafunRenderer?: 'booth' | 'full'; roomQrUrl?: string | null; roomQrTheme?: BoothTheme; adjustment?: DisplayTrackAdjustment; queue?: SingerQueueDisplayState };
 declare global { interface Window { tpvDisplay: { onSeek(callback: (value: unknown) => void): () => void; onQueuePage?(callback: (direction: -1 | 1) => void): () => void; onOutputRecovery?(callback: (value: unknown) => void): () => void; ready(): void; shortcut(action: ShortcutAction, generation?: string): void; mediaSession?(action: string, generation: string): void; event(event: unknown): void; bumperAck(value: unknown): void; bumperEvent(value: unknown): void; applauseResult?(value: unknown): void; onApplause?(callback: (request: ApplauseRequest) => void): () => void; onApplauseCommitted?(callback: () => void): () => void; onBumperCommand(callback: (request: BumperRequest) => void): () => void; subscribe(callback: (state: DisplayState) => void): () => void } } }
 let video = document.querySelector<HTMLVideoElement>('#video')!;
 let failedVideo: HTMLVideoElement | null = null;
@@ -64,6 +66,7 @@ const branding = createSingerDisplayBranding({ root: document.documentElement,
 });
 window.addEventListener('beforeunload', () => { bannerSizeObserver?.disconnect(); branding.dispose(); });
 const lyrics = document.querySelector<HTMLCanvasElement>('#karafun-lyrics');
+const fullCanvas = document.querySelector<HTMLCanvasElement>('#karafun-full');
 const backdrop = document.querySelector<HTMLVideoElement>('#karafun-backdrop');
 const kitImage = document.querySelector<HTMLImageElement>('#tpvkit-backdrop');
 const nativeStage = document.querySelector<HTMLElement>('main');
@@ -77,6 +80,17 @@ let rerouteRequested = false;
 let shortcuts = DEFAULT_SHORTCUTS;
 let fontFamily: string | undefined;
 let preserveKaraFunColors = false;
+// Full-fidelity renderer selection: only ever true for a KaraFun song whose
+// playback state carries a parsed scene and the host's 'full' renderer choice.
+let fullRenderer = false;
+// Live OS reduced-motion preference; the full renderer strips motion, flashes
+// and image layers when it is set.
+let reducedMotion = false;
+if (typeof window.matchMedia === 'function') {
+  const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+  reducedMotion = motionQuery.matches;
+  motionQuery.addEventListener?.('change', event => { reducedMotion = event.matches; });
+}
 let lastTimelineReport = 0;
 let lastNativeCheckpoint = 0;
 let nativeAnimation: number | null = null;
@@ -108,6 +122,7 @@ function stopNativeVisuals(): void {
   clearNativeBackdrop();
   if (nativeStage) nativeStage.style.backgroundColor = '';
   if (lyrics) lyrics.getContext('2d')?.clearRect(0, 0, lyrics.width, lyrics.height);
+  if (fullCanvas) fullCanvas.getContext('2d')?.clearRect(0, 0, fullCanvas.width, fullCanvas.height);
 }
 function syncKitBackdrop(position: number, playing: boolean): void {
   if (!backdrop || !backdrop.hasAttribute('src') || !Number.isFinite(backdrop.duration) || backdrop.duration <= 0 || backdrop.readyState < 1) return;
@@ -139,6 +154,10 @@ function animateNativeLyrics(): void {
   const style = kit && 'tpvkitStyle' in timing ? timing.tpvkitStyle : undefined;
   paintKaraFunLyrics(lyrics, timing, position, { fontFamily: style?.fontFamily ?? fontFamily,
     ...(style ? { outlineColor: style.outlineColor, preserveAuthoredColors: true } : { preserveAuthoredColors: preserveKaraFunColors }) });
+  // In full-fidelity mode the scene canvas paints underneath the lyric canvas,
+  // which stays on top with its progressive fill, count-ins and bars.
+  if (fullRenderer && fullCanvas && current.kind === 'karafun' && current.karaFun.scene)
+    paintKaraFunFull(fullCanvas, current.karaFun.scene, position, { reducedMotion, fontFamily });
   nativeAnimation = window.requestAnimationFrame(animateNativeLyrics);
 }
 function nativeVisuals(state: NativePlayback): void {
@@ -529,6 +548,8 @@ window.tpvDisplay.subscribe(async (view) => {
   updateRoomQr(view.roomQrUrl ?? null, view.roomQrTheme ?? 'night');
   document.body.classList.toggle('idle', !state);
   document.body.classList.toggle('native-karafun', isNative(state));
+  fullRenderer = isNative(state) && state.kind === 'karafun' && view.karafunRenderer === 'full' && Boolean(state.karaFun.scene);
+  document.body.classList.toggle('full-render', fullRenderer);
   next.textContent = view.next.length ? `Coming up: ${view.next.join(' · ')}` : '';
   branding.update(view.branding, view.logo);
   if (!state) {

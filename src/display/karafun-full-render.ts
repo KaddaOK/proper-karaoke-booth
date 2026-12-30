@@ -1,0 +1,285 @@
+import {
+  evaluateKaraFunScene,
+  KARAFUN_SCENE_WIDTH,
+  KARAFUN_SCENE_HEIGHT,
+  type KaraFunDrawItem,
+} from '../domain/karafun-evaluator';
+import type { KaraFunScene } from '../domain/karafun-scene';
+
+// Canvas 2D painter for the full-fidelity KaraFun scene renderer. It consumes
+// the evaluator's draw list (every visual derives from song position) and maps
+// the kit's 640×480 scene space into the canvas with a centered contain
+// letterbox. Primary lyrics, count-ins and progress bars are NOT drawn here —
+// the booth lyric painter keeps its own transparent canvas on top.
+
+// Neutral canvas color when the kit provides no background event (also the
+// reduced-motion fallback).
+const NEUTRAL_BACKGROUND = '#000000';
+
+// Perspective constant for depth scaling: negative depth is closer (larger),
+// positive depth is farther (smaller). Provisional constant — the value is
+// unverified against the reference player and may need calibration.
+const DEPTH_FOCAL = 2000;
+
+// Minimum perspective denominator, so an extreme depth value can never flip or
+// blow up the scale.
+const MIN_DEPTH_FACTOR = DEPTH_FOCAL / 8;
+
+export type KaraFunFullRenderOptions = {
+  width?: number;
+  height?: number;
+  // Device pixel ratio; capped at 2 so a 3x+ display cannot quadruple fill cost.
+  pixelRatio?: number;
+  reducedMotion?: boolean;
+  // Resolves a scene image reference (kit manifest label) to a decoded bitmap.
+  // References that resolve to null are skipped silently.
+  images?: { resolve(reference: string): ImageBitmap | null };
+  // Font family used when a text layer names no face (or the face is unavailable).
+  fontFamily?: string;
+};
+
+const DEFAULT_FONT_FAMILY = 'Arial, sans-serif';
+
+function perspectiveScale(depth: number): number {
+  const factor = Math.max(MIN_DEPTH_FACTOR, DEPTH_FOCAL + depth);
+  return DEPTH_FOCAL / factor;
+}
+
+// Enter-transition slide for a ChgBgImg effect: the incoming image starts
+// offset one scene dimension away and eases into place. Direction assumption
+// (name = travel direction of the incoming image) is unverified against the
+// reference player.
+const ENTER_SLIDES: Record<string, [number, number]> = {
+  moveleft: [1, 0],
+  moveright: [-1, 0],
+  movetop: [0, 1],
+  movebottom: [0, -1],
+};
+
+function enterOffset(effect: string, progress: number): [number, number] {
+  const slide = ENTER_SLIDES[effect.toLowerCase()];
+  if (!slide) return [0, 0];
+  const remaining = 1 - Math.max(0, Math.min(1, progress));
+  return [slide[0] * KARAFUN_SCENE_WIDTH * remaining, slide[1] * KARAFUN_SCENE_HEIGHT * remaining];
+}
+
+function alphaOf(color: string): number {
+  return color.length >= 9 ? parseInt(color.slice(7, 9), 16) / 255 : 1;
+}
+
+function fontString(face: string | null, pointSize: number, fallback: string): string {
+  const size = pointSize > 0 ? pointSize : 28;
+  return `${size}px ${face ? `"${face}", ` : ''}${fallback}`;
+}
+
+// Outline weight per frametype. Frame1..5 step thicker; Neon and Shadow get
+// their own treatment below. Unknown frametypes fall back to the thin frame.
+function outlineWidth(frametype: string, pointSize: number): number {
+  const size = pointSize > 0 ? pointSize : 28;
+  const match = /^frame([1-5])$/i.exec(frametype);
+  if (match) return size * (0.05 + 0.03 * Number(match[1]));
+  if (/^neon$/i.test(frametype)) return size * 0.06;
+  return Math.max(1, size * 0.04); // FrameThin and anything unrecognized
+}
+
+function drawSyllable(context: CanvasRenderingContext2D, item: Extract<KaraFunDrawItem, { kind: 'syllable' }>, fallbackFamily: string): void {
+  const { x, y, scale } = item.transform;
+  const pointSize = item.font.pointSize > 0 ? item.font.pointSize : 28;
+  context.save();
+  context.globalAlpha = Math.max(0, Math.min(1, item.alpha));
+  const perspective = perspectiveScale(item.depth);
+  const total = scale * perspective;
+  if (total !== 1) {
+    context.translate(x, y);
+    context.scale(total, total);
+    context.translate(-x, -y);
+  }
+  context.font = fontString(item.font.face, pointSize, fallbackFamily);
+  context.textAlign = 'left';
+  context.textBaseline = 'middle';
+  context.lineJoin = 'round';
+  if (/^shadow$/i.test(item.frametype)) {
+    // Shadow: a dark offset copy beneath the glyph, no stroke.
+    context.fillStyle = '#00000088';
+    context.fillText(item.text, x + pointSize * 0.06, y + pointSize * 0.06);
+  } else if (alphaOf(item.outline) > 0) {
+    context.strokeStyle = item.outline;
+    context.lineWidth = outlineWidth(item.frametype, pointSize);
+    context.strokeText(item.text, x, y);
+  }
+  context.fillStyle = item.fill;
+  context.fillText(item.text, x, y);
+  context.restore();
+}
+
+function drawImage(context: CanvasRenderingContext2D, item: Extract<KaraFunDrawItem, { kind: 'image' }>, resolve: ((reference: string) => ImageBitmap | null) | undefined): void {
+  if (!item.image || !resolve) return;
+  const bitmap = resolve(item.image);
+  if (!bitmap) return;
+  const [slideX, slideY] = item.enter ? enterOffset(item.enter.effect, item.enter.progress) : [0, 0];
+  const centerX = KARAFUN_SCENE_WIDTH / 2 + item.transform.x + slideX;
+  const centerY = KARAFUN_SCENE_HEIGHT / 2 + item.transform.y + slideY;
+  const scale = item.transform.scale * perspectiveScale(item.depth);
+  context.save();
+  context.globalAlpha = Math.max(0, Math.min(1, item.alpha));
+  if (item.blend === 'additive') context.globalCompositeOperation = 'lighter';
+  context.translate(centerX, centerY);
+  if (scale !== 1) context.scale(scale, scale);
+  context.drawImage(bitmap, -bitmap.width / 2, -bitmap.height / 2);
+  context.restore();
+}
+
+/**
+ * Paint one full-fidelity frame. Pure with respect to the canvas: the frame is
+ * fully derived from (scene, position, options), so backward seeks and paused
+ * scrubbing render correctly. Image references that do not resolve are skipped;
+ * a missing 2d context is a no-op (the caller falls back to the booth renderer).
+ */
+export function paintKaraFunFull(canvas: HTMLCanvasElement, scene: KaraFunScene, position: number, options: KaraFunFullRenderOptions = {}): void {
+  const width = Math.max(1, Math.min(8192, options.width ?? (canvas.clientWidth || canvas.width || KARAFUN_SCENE_WIDTH)));
+  const height = Math.max(1, Math.min(8192, options.height ?? (canvas.clientHeight || canvas.height || KARAFUN_SCENE_HEIGHT)));
+  const ratio = Math.max(1, Math.min(2, options.pixelRatio ?? (globalThis.devicePixelRatio || 1)));
+  const bitmapWidth = Math.round(width * ratio);
+  const bitmapHeight = Math.round(height * ratio);
+  if (canvas.width !== bitmapWidth) canvas.width = bitmapWidth;
+  if (canvas.height !== bitmapHeight) canvas.height = bitmapHeight;
+  const context = canvas.getContext('2d');
+  if (!context) return;
+
+  // Centered contain mapping from 640×480 scene space into device pixels.
+  const scale = Math.min(bitmapWidth / KARAFUN_SCENE_WIDTH, bitmapHeight / KARAFUN_SCENE_HEIGHT);
+  const offsetX = (bitmapWidth - KARAFUN_SCENE_WIDTH * scale) / 2;
+  const offsetY = (bitmapHeight - KARAFUN_SCENE_HEIGHT * scale) / 2;
+  context.setTransform(1, 0, 0, 1, 0, 0);
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  // Neutral base over the whole canvas (including letterbox bars) so nothing
+  // behind the canvas shows through; a kit background event replaces it next.
+  context.fillStyle = NEUTRAL_BACKGROUND;
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.setTransform(scale, 0, 0, scale, offsetX, offsetY);
+
+  const items = evaluateKaraFunScene(scene, position, { reducedMotion: options.reducedMotion === true });
+
+  // Background color (if the kit declares one) replaces the neutral base.
+  for (const item of items) {
+    if (item.kind === 'background') {
+      context.fillStyle = item.color;
+      context.fillRect(0, 0, KARAFUN_SCENE_WIDTH, KARAFUN_SCENE_HEIGHT);
+    }
+  }
+
+  // Image layers, farthest first (negative depth is closer). Stable sort keeps
+  // same-depth layers in scene order.
+  const images = items
+    .filter((item): item is Extract<KaraFunDrawItem, { kind: 'image' }> => item.kind === 'image')
+    .sort((a, b) => b.depth - a.depth);
+  for (const item of images) drawImage(context, item, options.images?.resolve);
+
+  // Backing-vocal text, farthest first as well.
+  const syllables = items
+    .filter((item): item is Extract<KaraFunDrawItem, { kind: 'syllable' }> => item.kind === 'syllable')
+    .sort((a, b) => b.depth - a.depth);
+  const fallbackFamily = options.fontFamily || DEFAULT_FONT_FAMILY;
+  for (const item of syllables) drawSyllable(context, item, fallbackFamily);
+
+  // Color grade over the whole scene (the kit's filter is assumed to be a
+  // global grade, not per-layer), then the bump flash on top of everything.
+  for (const item of items) {
+    if (item.kind === 'filter' && alphaOf(item.color) > 0) {
+      context.save();
+      context.fillStyle = item.color;
+      context.fillRect(0, 0, KARAFUN_SCENE_WIDTH, KARAFUN_SCENE_HEIGHT);
+      context.restore();
+    }
+  }
+  for (const item of items) {
+    if (item.kind === 'flash' && item.intensity > 0) {
+      context.save();
+      context.globalCompositeOperation = 'lighter';
+      context.globalAlpha = Math.max(0, Math.min(1, item.intensity));
+      context.fillStyle = '#FFFFFF';
+      context.fillRect(0, 0, KARAFUN_SCENE_WIDTH, KARAFUN_SCENE_HEIGHT);
+      context.restore();
+    }
+  }
+}
+
+// ── Scene asset loading ──────────────────────────────────────────────────────
+
+// Fetches kit member bytes by manifest label. The caller decides where bytes
+// come from (an authorized media route); the cache below only decodes and
+// lifetime-manages what it receives.
+export type KaraFunSceneImageSource = {
+  fetchBytes(label: string): Promise<ArrayBuffer | null>;
+};
+
+// Decoded-bitmap cache for scene image layers. Bitmaps are fetched once per
+// label, decoded before first use, and closed when the playback generation
+// changes — a new song never keeps the previous song's images alive. Loads
+// that settle after a generation change are discarded (and closed) instead of
+// being cached for the wrong song.
+export class KaraFunSceneImages {
+  private readonly cache = new Map<string, ImageBitmap>();
+  private generation: string | null = null;
+
+  constructor(private readonly source: KaraFunSceneImageSource) {}
+
+  /** Switch to a playback generation; a new generation drops all cached bitmaps. */
+  use(generation: string): void {
+    if (this.generation === generation) return;
+    this.generation = generation;
+    this.clear();
+  }
+
+  /** Start (or reuse) a load. Resolves null when bytes are missing, decoding
+   * fails, or the generation changed mid-flight. */
+  async load(label: string): Promise<ImageBitmap | null> {
+    const cached = this.cache.get(label);
+    if (cached) return cached;
+    const generation = this.generation;
+    let bytes: ArrayBuffer | null;
+    try { bytes = await this.source.fetchBytes(label); } catch { return null; }
+    if (!bytes || generation !== this.generation) return null;
+    const createBitmap = globalThis.createImageBitmap;
+    if (typeof createBitmap !== 'function') return null;
+    let bitmap: ImageBitmap;
+    try { bitmap = await createBitmap(new Blob([bytes])); } catch { return null; }
+    if (generation !== this.generation) { bitmap.close(); return null; }
+    this.cache.set(label, bitmap);
+    return bitmap;
+  }
+
+  /** Synchronous cache lookup for the painter; null when not loaded yet. */
+  resolve(label: string): ImageBitmap | null {
+    return this.cache.get(label) ?? null;
+  }
+
+  /** Close every cached bitmap (song stop, renderer fallback, generation change). */
+  clear(): void {
+    for (const bitmap of this.cache.values()) bitmap.close();
+    this.cache.clear();
+  }
+}
+
+// Preload every image the scene can reference so the first frame of a song
+// does not pop. Failures are ignored per image; the painter skips unresolved
+// references.
+export function primeKaraFunSceneImages(images: KaraFunSceneImages, scene: KaraFunScene): void {
+  for (const file of scene.files) void images.load(file.label);
+}
+
+// Register kit font members with the document's font set so scene text can use
+// the authored face. Each font loads independently — one unusable face must
+// not stop the others — and a missing FontFace API is a no-op (the painter
+// falls back to the default family).
+export async function loadKaraFunSceneFonts(fonts: readonly { face: string; bytes: ArrayBuffer }[]): Promise<void> {
+  const fontSet = globalThis.document?.fonts;
+  if (!fontSet || typeof globalThis.FontFace !== 'function') return;
+  await Promise.all(fonts.map(async ({ face, bytes }) => {
+    try {
+      const loaded = new globalThis.FontFace(face, bytes);
+      await loaded.load();
+      fontSet.add(loaded);
+    } catch { /* Skip this face; the painter falls back. */ }
+  }));
+}

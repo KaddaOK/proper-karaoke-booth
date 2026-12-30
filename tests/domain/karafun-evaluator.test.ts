@@ -83,13 +83,25 @@ test('evaluator draws the event background and a decaying bump flash', () => {
   assert.equal(evaluateKaraFunScene(scene, 0.5).some(item => item.kind === 'flash'), false);
 });
 
-test('evaluator under reduced motion keeps text and background but drops flashes', () => {
-  const scene = textKit('<event id="1"><start>00:00:00,000</start><bump/></event>',
-    '<sync0>5</sync0><font>F.ttf*20</font><textcount>1</textcount><text0>hi</text0>');
+test('evaluator under reduced motion keeps background and lyric text only', () => {
+  const scene = parseKaraFunScene(
+    '<root><karaoke version="1.0" producer="Recisio" duration="100">' +
+    '<event id="1"><start>00:00:00,000</start><bump/></event>' +
+    '<event id="2"><start>00:00:02,000</start><bgcolor>#204060</bgcolor></event>' +
+    '</karaoke><files><file index="0" label="bg.jpg"/></files>' +
+    '<effect><id>1</id><enabled>-1</enabled>' +
+    '<sync0>5</sync0><font>F.ttf*20</font><textcount>1</textcount><text0>hi</text0></effect>' +
+    '<effect><id>51</id><enabled>-1</enabled>' +
+    '<anim0>0|ChgBgImg:LibImage=0,Effect=MoveLeft,TransitionTime=2</anim0></effect></root>');
   // Sampled inside the flash window (0.4s) with the syllable already on screen.
   const items = evaluateKaraFunScene(scene, 0.1, { reducedMotion: true });
   assert.equal(items.some(item => item.kind === 'flash'), false);
+  assert.equal(items.some(item => item.kind === 'image'), false);
   assert.deepEqual(syllables(items).map(item => item.text), ['hi']);
+  // The same samples without the preference keep the flash and the image.
+  const normal = evaluateKaraFunScene(scene, 0.1);
+  assert.equal(normal.some(item => item.kind === 'flash'), true);
+  assert.equal(normal.some(item => item.kind === 'image'), true);
 });
 
 test('evaluator is pure and never throws on an empty scene or odd positions', () => {

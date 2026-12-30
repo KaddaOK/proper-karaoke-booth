@@ -96,6 +96,7 @@ export type KaraFunDrawItem =
     fill: string;
     outline: string;
     frametype: string;
+    font: { face: string | null; pointSize: number };
     transform: KaraFunDrawTransform;
   };
 
@@ -429,6 +430,7 @@ function evaluateTextLayer(layer: KaraFunSceneTextLayer, position: number, reduc
         fill: activeColor,
         outline: frameColor,
         frametype: layer.frameType,
+        font: layer.font,
         transform: { x: lineX + (layout.offsets.get(slotInLine - 1) ?? 0) + tx + ex, y: anchorY + ty + ey, scale: 1 },
       });
     }
@@ -448,7 +450,9 @@ function resolveImage(files: KaraFunSceneFile[] | undefined, reference: string |
   return reference;
 }
 
-function evaluateImageLayer(layer: KaraFunSceneImageLayer, files: KaraFunSceneFile[] | undefined, position: number, reducedMotion: boolean): KaraFunDrawItem[] {
+// Image layers are only evaluated when Reduced Motion is off: the preference
+// removes backdrop, drift and flash imagery (and their grades) entirely.
+function evaluateImageLayer(layer: KaraFunSceneImageLayer, files: KaraFunSceneFile[] | undefined, position: number): KaraFunDrawItem[] {
   if (!layer.enabled || layer.inPractice) return [];
 
   const imageFrame = activeFrame(layerTrack(layer, 'bgImage'), position);
@@ -466,7 +470,7 @@ function evaluateImageLayer(layer: KaraFunSceneImageLayer, files: KaraFunSceneFi
 
   if (!image) return items;
 
-  const enter = imageFrame.frame && imageFrame.frame.target.kind === 'image' && !reducedMotion
+  const enter = imageFrame.frame && imageFrame.frame.target.kind === 'image'
     ? { effect: imageFrame.frame.target.effect, progress: karaFunEase(imageFrame.frame.easing, imageFrame.progress) }
     : null;
 
@@ -483,7 +487,7 @@ function evaluateImageLayer(layer: KaraFunSceneImageLayer, files: KaraFunSceneFi
     alpha: parseColor(imageColor)[3] / 255,
     blend: layer.alphaBlending.toLowerCase() === 'additive' ? 'additive' : 'opacity',
     transform: { x: offsetX, y: offsetY, scale: layer.zoomScale / 100 },
-    enter: reducedMotion ? null : enter,
+    enter,
   });
   return items;
 }
@@ -507,9 +511,12 @@ export function evaluateKaraFunScene(scene: KaraFunScene, positionSeconds: numbe
 
   // Image layers (including MilkDrop layers, which only contribute their
   // ChgColFilter grade — the preset visualizer itself is out of scope).
-  for (const layer of scene.layers) {
-    if (layer.kind === 'text') continue;
-    items.push(...evaluateImageLayer(layer, scene.files, position, reducedMotion));
+  // Reduced Motion removes them entirely, together with their grades.
+  if (!reducedMotion) {
+    for (const layer of scene.layers) {
+      if (layer.kind === 'text') continue;
+      items.push(...evaluateImageLayer(layer, scene.files, position));
+    }
   }
 
   // Text layers.
