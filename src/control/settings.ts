@@ -105,6 +105,7 @@ const descriptions = {
   showDisplayLogo: { description: 'Show the host logo on the singer display.' },
   singerDisplayFullscreen: { description: 'Open the singer window full-screen when applicable.' },
   preserveKaraFunColors: { description: 'Use the lyric colors authored by KaraFun instead of Booth pink for the primary singer on native songs.' },
+  karafunRenderer: { description: 'Singer-display rendering for native KaraFun songs: the established booth layout or the full-fidelity scene painter.', choices: ['booth', 'full'] },
   lyricBackdrop: { description: 'Singer-screen lyric background. Custom uses a file already chosen in Preferences.', choices: ['default', 'none', 'custom'] },
   lyricBackdropFile: { description: 'Private path to the custom MP4 lyric backdrop.', reason: privateFile },
   pauseIntervalSeconds: { description: 'Seconds to wait between eligible karaoke performances.', minimum: 0, maximum: 300 },

@@ -50,10 +50,12 @@ test('native display isolates video events, serializes recovery, seeks, and cann
     strokeStyle: '', fillStyle: '', globalAlpha: 1,
   }) };
   const frames = new Map<number, () => void>();
+  const fetchUrls: string[] = [];
   let frameId = 0;
   const tickFrame = () => { const callbacks = [...frames.values()]; frames.clear(); for (const callback of callbacks) callback(); };
   const byId: Record<string, unknown> = { '#waiting': waiting, '#caption': caption, '#next': next, main: stage,
-    '#karafun-backdrop': backdrop, '#tpvkit-backdrop': kitImage, '#karafun-lyrics': fakeCanvas };
+    '#karafun-backdrop': backdrop, '#tpvkit-backdrop': kitImage, '#karafun-lyrics': fakeCanvas,
+    '#karafun-full': { width: 640, height: 480, clientWidth: 640, clientHeight: 480, getContext: () => fakeCanvas.getContext() } };
   const fakeWindow = { addEventListener() {},
     requestAnimationFrame(callback: () => void) { frames.set(++frameId, callback); return frameId; },
     cancelAnimationFrame(id: number) { frames.delete(id); },
@@ -73,7 +75,7 @@ test('native display isolates video events, serializes recovery, seeks, and cann
     },
     addEventListener(name: string, callback: typeof deviceChange) { if (name === 'devicechange') deviceChange = callback; },
   } };
-  const fakeFetch = async () => { if (held) { fetchStarted?.(); await held; held = null; } return new Response(Uint8Array.of(1, 2, 3), { headers: { 'content-length': '3' } }); };
+  const fakeFetch = async (input: unknown) => { fetchUrls.push(String(input)); if (held) { fetchStarted?.(); await held; held = null; } return new Response(Uint8Array.of(1, 2, 3), { headers: { 'content-length': '3' } }); };
   for (const [name, value] of Object.entries({ window: fakeWindow, document: fakeDocument, navigator: fakeNavigator, Audio: FakeMedia, AudioContext: FakeContext, fetch: fakeFetch }))
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
   const view = (playback: any) => ({ playback, next: [], logo: null, shortcuts: DEFAULT_SHORTCUTS, bumperVolume: .5 });
@@ -202,6 +204,27 @@ test('native display isolates video events, serializes recovery, seeks, and cann
     await publish({ ...view(colored), preserveKaraFunColors: true }); tickFrame();
     assert.ok(lyricDraws.some(draw => draw.color === '#00FFFF'), 'host opt-in keeps the provider highlight');
     assert.ok(!lyricDraws.some(draw => draw.color === '#d5167a'));
+    // Full-fidelity renderer: the scene model and font manifest arrive with
+    // playback state; image and font members are fetched by manifest id from
+    // the authorized asset route, once per generation, and re-prime when the
+    // renderer is re-enabled after a booth-mode interval.
+    const scene = { version: null, producer: null, events: [], pageBorders: [],
+      files: [{ id: 7, label: 'bg.png' }], layers: [], diagnostics: [] };
+    const full = { ...common, generation: 'full-gen', src: 'tpv-media://play/full-gen', kind: 'karafun',
+      karaFun: { durationSeconds: 10, stemVolumes: { 1: 1 }, timing: native.karaFun.timing,
+        stems: [{ id: 1, role: 'instrumental', src: 'tpv-media://karafun-stem/full-gen/1' }],
+        scene, fonts: [{ id: 9, label: 'Face.ttf' }] } };
+    fetchUrls.length = 0;
+    await publish({ ...view(full), karafunRenderer: 'full' }); tickFrame();
+    assert.ok(fetchUrls.includes('tpv-media://karafun-asset/full-gen/7'), 'scene image primed by manifest id');
+    assert.ok(fetchUrls.includes('tpv-media://karafun-asset/full-gen/9'), 'kit font fetched for face registration');
+    await publish(view(full)); tickFrame();
+    assert.equal(fetchUrls.filter(url => url === 'tpv-media://karafun-asset/full-gen/7').length, 1, 'the same generation does not re-fetch');
+    await publish({ ...view({ ...full, generation: 'full-gen-2', src: 'tpv-media://play/full-gen-2' }), karafunRenderer: 'full' }); tickFrame();
+    assert.ok(fetchUrls.includes('tpv-media://karafun-asset/full-gen-2/7'), 'a new generation re-primes its assets');
+    await publish({ ...view(full), karafunRenderer: 'booth' }); tickFrame();
+    await publish({ ...view(full), karafunRenderer: 'full' }); tickFrame();
+    assert.ok(fetchUrls.filter(url => url === 'tpv-media://karafun-asset/full-gen/7').length >= 2, 're-enabling the painter re-primes');
     await publish(view({ ...common, generation: 'new-video', kind: 'video' }));
     assert.equal(context.gains[0].gain.value, 0); assert.equal(video.paused, false); assert.equal(backdrop.paused, true);
     assert.equal(kitImage.hidden, true); assert.equal(stage.style.backgroundColor, '');

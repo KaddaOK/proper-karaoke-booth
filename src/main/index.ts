@@ -1789,12 +1789,18 @@ function publishDisplay(): void {
       backdropKind: kit.media.backdrop?.kind ?? 'video', backdropLoop: kit.media.backdrop?.loop ?? true } : {}),
     ...(native ? { karaFun: { timing: native.media.kit.timing, durationSeconds: native.media.kit.timing.durationSeconds,
       stemVolumes: Object.fromEntries(mix?.stems.map(stem => [stem.id, stem.volume]) ?? []),
-      stems: native.media.kit.stems.map(stem => ({ id: stem.id, role: stem.role, voice: stem.voice, src: `tpv-media://karafun-stem/${encodeURIComponent(playback.generationId)}/${stem.id}` })) },
+      stems: native.media.kit.stems.map(stem => ({ id: stem.id, role: stem.role, voice: stem.voice, src: `tpv-media://karafun-stem/${encodeURIComponent(playback.generationId)}/${stem.id}` })),
+      // Scene model and font manifest for the full-fidelity painter. Image and
+      // font bytes never travel in playback state; the display fetches members
+      // by id from the authorized asset route. A null scene keeps the painter
+      // dormant so the booth renderer stays in charge.
+      scene: native.media.scene,
+      fonts: native.media.kit.fonts.map(font => ({ id: font.id, label: font.label })) },
       backdropSrc: backdrop ? `tpv-media://lyric-backdrop/${encodeURIComponent(playback.generationId)}` : null } : {}),
     src: `tpv-media://play/${encodeURIComponent(playback.generationId)}${playbackFileQuery(playback.generationId)}`,
     position: store.position(playback.generationId), title: version.title, singer: singer || '', volume: settings.masterVolume, outputId: settings.audioOutputId } : null;
   const external = playback && isSingaSource(version?.source) && version ? { title: version.title, singer: singer || '' } : undefined;
-  display.webContents.send('display:state', { playback: current, ...(external ? { externalPlayback: external } : {}), queue: showIntermission ? queueDisplaySnapshot('intermission') : undefined, adjustment: trackAdjustments.displayAdjustment(), next, logo: settings.showDisplayLogo ? logoData : null, shortcuts, bumperVolume: effectiveBumperVolume(settings), applauseVolume: effectiveApplauseVolume(), outputId: settings.audioOutputId, fontFamily: settings.fontFamily, preserveKaraFunColors: settings.preserveKaraFunColors,
+  display.webContents.send('display:state', { playback: current, ...(external ? { externalPlayback: external } : {}), queue: showIntermission ? queueDisplaySnapshot('intermission') : undefined, adjustment: trackAdjustments.displayAdjustment(), next, logo: settings.showDisplayLogo ? logoData : null, shortcuts, bumperVolume: effectiveBumperVolume(settings), applauseVolume: effectiveApplauseVolume(), outputId: settings.audioOutputId, fontFamily: settings.fontFamily, preserveKaraFunColors: settings.preserveKaraFunColors, karafunRenderer: settings.karafunRenderer,
     roomQrUrl: settings.showRoomQr ? currentLiveQueueUrl() : null, roomQrTheme: resolveBoothTheme(settings.appearance, nativeTheme.shouldUseDarkColors),
     branding: { boothName: settings.boothName, displayLogoSize: settings.displayLogoSize, displayLogoPosition: settings.displayLogoPosition, bannerEnabled: settings.bannerEnabled,
       bannerText: settings.bannerText, bannerPosition: settings.bannerPosition, bannerExpiresAt: settings.bannerExpiresAt, bannerOnLaunch: settings.bannerOnLaunch } });
@@ -4122,7 +4128,7 @@ async function serveMedia(request: Request): Promise<Response> {
     } catch { return new Response(null, { status: 404 }); }
     finally { await file?.close().catch(() => {}); }
   }
-  if (url.hostname === 'karafun-stem' || url.hostname === 'lyric-backdrop') {
+  if (url.hostname === 'karafun-stem' || url.hostname === 'karafun-asset' || url.hostname === 'lyric-backdrop') {
     const native = activeKaraFun, parts = url.pathname.split('/');
     const origin = request.headers.get('origin');
     if (origin && origin !== 'null' && origin !== 'file://') return new Response(null, { status: 403 });
@@ -4137,6 +4143,19 @@ async function serveMedia(request: Request): Promise<Response> {
       const stem = native && karaFunAuthorized && parts.length === 3 && /^\d+$/.test(parts[2]) ? native.media.kit.stems.find(stem => String(stem.id) === parts[2]) : null;
       if (!stem) return new Response(null, { status: 404 });
       return new Response(stem.data.slice() as BodyInit, { headers: { 'Content-Type': 'audio/ogg', 'Content-Length': String(stem.data.length), 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' } });
+    }
+    if (url.hostname === 'karafun-asset') {
+      // Kit image and font members for the full-fidelity scene painter, keyed by
+      // the same manifest id the scene files reference. Same authorization as
+      // the stem route: connected account, current generation, matching source.
+      const id = native && karaFunAuthorized && parts.length === 3 && /^\d+$/.test(parts[2]) ? Number(parts[2]) : null;
+      const kit = native?.media.kit;
+      const artwork = id !== null && kit ? kit.artwork.find(member => member.id === id) : undefined;
+      const font = id !== null && !artwork && kit ? kit.fonts.find(member => member.id === id) : undefined;
+      const member = artwork ?? font;
+      if (!member) return new Response(null, { status: 404 });
+      const contentType = artwork ? artwork.mimeType : font ? `font/${font.format}` : 'application/octet-stream';
+      return new Response(member.data.slice() as BodyInit, { headers: { 'Content-Type': contentType, 'Content-Length': String(member.data.length), 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' } });
     }
     const path = parts.length === 2 && lyricBackdropPath(settings, { packaged: app.isPackaged, appPath: app.getAppPath(), resourcesPath: process.resourcesPath });
     if (!path) return new Response(null, { status: 404 });

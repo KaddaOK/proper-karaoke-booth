@@ -84,6 +84,10 @@ test('settings have validated defaults and reject malformed or misspelled values
   assert.equal(parseSettings({}).preserveKaraFunColors, false);
   assert.equal(parseSettings({ preserveKaraFunColors: true }).preserveKaraFunColors, true);
   assert.throws(() => parseSettings({ preserveKaraFunColors: 'yes' }));
+  assert.equal(parseSettings({}).karafunRenderer, 'booth');
+  assert.equal(parseSettings({ karafunRenderer: 'full' }).karafunRenderer, 'full');
+  for (const karafunRenderer of ['booth', 'full']) assert.equal(parseSettings({ karafunRenderer }).karafunRenderer, karafunRenderer);
+  for (const karafunRenderer of ['FULL', 'webgl', 0, null, '']) assert.throws(() => parseSettings({ karafunRenderer }));
   assert.equal(parseSettings({ audioOutputId: 'speaker-123' }).audioOutputId, 'speaker-123');
   assert.throws(() => parseSettings({ audioOutputId: 42 }));
   assert.throws(() => parseSettings({ audioOutputId: 'x'.repeat(1025) }));

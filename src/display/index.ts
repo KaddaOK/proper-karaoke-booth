@@ -9,7 +9,7 @@ import { createPhotoOverlay } from './photo-overlay';
 import { mediaFailure, playFailure, type MediaFailure } from './media-error';
 import { KaraFunPlayer, type KaraFunPlayerEvent, type KaraFunStemSource } from './karafun-player';
 import { paintKaraFunLyrics } from './karafun-lyrics';
-import { paintKaraFunFull } from './karafun-full-render';
+import { paintKaraFunFull, KaraFunSceneImages, primeKaraFunSceneImages, loadKaraFunSceneFonts } from './karafun-full-render';
 import type { KaraFunTiming } from '../domain/karafun-kit-timing';
 import type { KaraFunScene } from '../domain/karafun-scene';
 import type { TpvKitTiming } from '../domain/tpvkit-timing';
@@ -23,7 +23,7 @@ import type { SingerQueueDisplayState } from '../shared/singer-queue-display';
 import type { AudioRouteChange } from '../shared/audio-route-notice';
 import { SingerQueueBoard } from './singer-queue';
 type PlaybackCommon = { generation: string; src: string; status: 'playing' | 'paused'; singer: string; title: string; position: number; volume: number; outputId: string };
-type NativePlayback = PlaybackCommon & { kind: 'karafun' | 'tpvkit'; karaFun: { timing: KaraFunTiming | TpvKitTiming; durationSeconds: number; stems: KaraFunStemSource[]; stemVolumes: KaraFunStemVolumes; scene?: KaraFunScene | null }; backdropSrc: string | null; backdropKind?: 'image' | 'video' | 'cdg'; backdropLoop?: boolean };
+type NativePlayback = PlaybackCommon & { kind: 'karafun' | 'tpvkit'; karaFun: { timing: KaraFunTiming | TpvKitTiming; durationSeconds: number; stems: KaraFunStemSource[]; stemVolumes: KaraFunStemVolumes; scene?: KaraFunScene | null; fonts?: { id: number; label: string | null }[] }; backdropSrc: string | null; backdropKind?: 'image' | 'video' | 'cdg'; backdropLoop?: boolean };
 type PlaybackState = PlaybackCommon & { kind?: 'video' } | NativePlayback;
 const isNative = (state: PlaybackState | null): state is NativePlayback => state?.kind === 'karafun' || state?.kind === 'tpvkit';
 type DisplayState = { playback: PlaybackState | null; externalPlayback?: { title: string; singer: string }; next: string[]; logo: string | null; branding?: SingerDisplayBranding; shortcuts: Shortcuts; bumperVolume: number; applauseVolume: number; outputId?: string; fontFamily?: AppearanceFont; preserveKaraFunColors?: boolean; karafunRenderer?: 'booth' | 'full'; roomQrUrl?: string | null; roomQrTheme?: BoothTheme; adjustment?: DisplayTrackAdjustment; queue?: SingerQueueDisplayState };
@@ -91,6 +91,38 @@ if (typeof window.matchMedia === 'function') {
   reducedMotion = motionQuery.matches;
   motionQuery.addEventListener?.('change', event => { reducedMotion = event.matches; });
 }
+// Scene asset delivery for the full-fidelity painter. Kit image and font
+// members are fetched by manifest id from the host's authorized media route;
+// bytes never travel in playback state. The active generation's scene and font
+// manifest are captured here so a load that settles after a song change is
+// discarded instead of serving the wrong song's assets.
+type SceneAssets = { generation: string; scene: KaraFunScene; fonts: { id: number; label: string | null }[] };
+let sceneAssets: SceneAssets | null = null;
+const sceneImages = new KaraFunSceneImages({
+  fetchBytes: async label => {
+    const assets = sceneAssets;
+    const file = assets?.scene.files.find(entry => entry.label === label);
+    if (!assets || !file) return null;
+    try {
+      const response = await fetch(`tpv-media://karafun-asset/${encodeURIComponent(assets.generation)}/${file.id}`);
+      return response.ok ? await response.arrayBuffer() : null;
+    } catch { return null; }
+  },
+});
+// Register the kit's font members as document faces so scene text can use the
+// authored typeface. Faces are only registered while their generation is still
+// the active one; a missing face falls back to the default family.
+async function loadSceneFonts(assets: SceneAssets): Promise<void> {
+  const faces: { face: string; bytes: ArrayBuffer }[] = [];
+  await Promise.all(assets.fonts.map(async font => {
+    if (!font.label) return;
+    try {
+      const response = await fetch(`tpv-media://karafun-asset/${encodeURIComponent(assets.generation)}/${font.id}`);
+      if (response.ok) faces.push({ face: font.label, bytes: await response.arrayBuffer() });
+    } catch { /* A missing face falls back to the default family. */ }
+  }));
+  if (sceneAssets === assets) await loadKaraFunSceneFonts(faces);
+}
 let lastTimelineReport = 0;
 let lastNativeCheckpoint = 0;
 let nativeAnimation: number | null = null;
@@ -157,7 +189,7 @@ function animateNativeLyrics(): void {
   // In full-fidelity mode the scene canvas paints underneath the lyric canvas,
   // which stays on top with its progressive fill, count-ins and bars.
   if (fullRenderer && fullCanvas && current.kind === 'karafun' && current.karaFun.scene)
-    paintKaraFunFull(fullCanvas, current.karaFun.scene, position, { reducedMotion, fontFamily });
+    paintKaraFunFull(fullCanvas, current.karaFun.scene, position, { reducedMotion, fontFamily, images: { resolve: reference => sceneImages.resolve(reference) } });
   nativeAnimation = window.requestAnimationFrame(animateNativeLyrics);
 }
 function nativeVisuals(state: NativePlayback): void {
@@ -556,6 +588,7 @@ window.tpvDisplay.subscribe(async (view) => {
     ++updateSequence;
     const previousGeneration = current?.generation;
     current = null;
+    sceneAssets = null; sceneImages.clear();
     failedVideo = null;
     firstLoadVideo = null;
     lastVideoTempo = null;
@@ -582,6 +615,18 @@ window.tpvDisplay.subscribe(async (view) => {
   if (changed) { outputRecoveryGeneration = null; rerouteRequested = false; }
   current = state;
   waiting.hidden = true; caption.textContent = [state.singer, state.title].filter(Boolean).join(' · ');
+  // Full-fidelity scene assets follow the active generation: a new song drops
+  // the previous song's bitmaps and fonts, and booth mode keeps none alive.
+  if (fullRenderer && state.kind === 'karafun' && state.karaFun.scene) {
+    const scene = state.karaFun.scene;
+    if (!sceneAssets || sceneAssets.generation !== state.generation) {
+      const assets: SceneAssets = { generation: state.generation, scene, fonts: state.karaFun.fonts ?? [] };
+      sceneAssets = assets;
+      sceneImages.use(state.generation);
+      primeKaraFunSceneImages(sceneImages, scene);
+      void loadSceneFonts(assets);
+    }
+  } else if (sceneAssets) { sceneAssets = null; sceneImages.clear(); }
   if (isNative(state)) {
     if (changed || retryKit) {
       if (retryKit) nativePlayer.stop();
