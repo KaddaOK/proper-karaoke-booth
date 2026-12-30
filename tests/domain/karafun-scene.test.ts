@@ -44,6 +44,28 @@ test('scene keeps authored alpha, defaults 6-digit hex to opaque and rejects inv
   assert.ok(hasCode(result.diagnostics, 'scene-invalid-value'));
 });
 
+test('scene flags visibly different inactive colors as anomalies', () => {
+  // A differing, non-transparent inactive color has no rendering effect
+  // (syllables only draw in their active colors) — the parser surfaces it.
+  const result = parseKaraFunScene(scene('', textLayer(
+    '<sync0>100</sync0><font>F.ttf*20</font><textcount>1</textcount><text0>hi</text0>' +
+    '<activecolor>FF0000</activecolor><inactivecolor>00FF00</inactivecolor>' +
+    '<framecolor>FFFFFF</framecolor><inactiveframecolor>000000</inactiveframecolor>',
+  )));
+  const anomalies = result.diagnostics.filter(item => item.code === 'scene-inactive-color-anomaly');
+  assert.equal(anomalies.length, 2);
+  assert.ok(anomalies.some(item => item.detail.includes('inactivecolor')));
+  assert.ok(anomalies.some(item => item.detail.includes('inactiveframecolor')));
+
+  // Transparent or identical inactive colors are normal — no anomaly.
+  const quiet = parseKaraFunScene(scene('', textLayer(
+    '<sync0>100</sync0><font>F.ttf*20</font><textcount>1</textcount><text0>hi</text0>' +
+    '<activecolor>FF0000</activecolor><inactivecolor>FF000000</inactivecolor>' +
+    '<framecolor>FFFFFF</framecolor><inactiveframecolor>FFFFFF</inactiveframecolor>',
+  )));
+  assert.equal(quiet.diagnostics.some(item => item.code === 'scene-inactive-color-anomaly'), false);
+});
+
 test('scene merges and sorts sync lists, assigns syllables in line order and marks timing-only tokens', () => {
   const result = parseKaraFunScene(scene('', textLayer(
     '<sync0>300,100</sync0><sync1>200</sync1><font>F.ttf*20</font>' +

@@ -17,7 +17,8 @@ import { parseKaraFunCue, readKaraFunXml, resolveKaraFunTimingLimits, type KaraF
 export type KaraFunSceneDiagnosticCode =
   | 'scene-defaulted' | 'scene-invalid-value' | 'scene-unknown-enum' | 'scene-unknown-element'
   | 'scene-unknown-command' | 'scene-malformed-burst' | 'scene-count-mismatch'
-  | 'scene-sync-short' | 'scene-sync-unconsumed' | 'scene-invalid-cue' | 'scene-diagnostics-truncated';
+  | 'scene-sync-short' | 'scene-sync-unconsumed' | 'scene-invalid-cue' | 'scene-diagnostics-truncated'
+  | 'scene-inactive-color-anomaly';
 export type KaraFunSceneDiagnostic = { code: KaraFunSceneDiagnosticCode; element: string; detail: string };
 export const KARAFUN_SCENE_MAX_DIAGNOSTICS = 500;
 
@@ -132,6 +133,12 @@ class ParseContext {
   syncShort(element: string, tokens: number, stamps: number): void { this.push('scene-sync-short', element, `${tokens} syllables but only ${stamps} sync timestamps; the rest have no start time`); }
   syncUnconsumed(element: string, tokens: number, stamps: number): void { this.push('scene-sync-unconsumed', element, `${stamps} sync timestamps but only ${tokens} syllables; ${stamps - tokens} unused`); }
   invalidCue(element: string, value: string): void { this.push('scene-invalid-cue', element, `time "${truncate(value)}" is not valid HH:MM:SS,mmm`); }
+  // A syllable is only ever drawn once it is active, so a visibly different
+  // (non-transparent) inactive color has no rendering effect — worth a human
+  // look in case it means the kit expects different display behavior.
+  inactiveColorAnomaly(element: string, field: string, active: string, inactive: string): void {
+    this.push('scene-inactive-color-anomaly', element, `${field} "${truncate(inactive)}" differs from its active color "${truncate(active)}" and is not fully transparent; inactive colors are never drawn`);
+  }
 }
 function truncate(value: string): string { return value.length > 120 ? value.slice(0, 120) + '…' : value; }
 
@@ -312,12 +319,21 @@ function parseTextFields(element: KaraFunXmlElement, ctx: ParseContext): Omit<Ka
       else { pointSize = 28; ctx.invalid('effect', 'font point size', size || '(blank)', '28'); }
     }
   }
+  const activeColor = sceneColor(text(child(element, 'activecolor')), ctx, 'effect', 'activecolor', true, '#FFFFFFFF')!;
+  const inactiveColor = sceneColor(text(child(element, 'inactivecolor')), ctx, 'effect', 'inactivecolor', true, '#FFFFFFFF')!;
+  const frameColor = sceneColor(text(child(element, 'framecolor')), ctx, 'effect', 'framecolor', true, '#FFFFFFFF')!;
+  const inactiveFrameColor = sceneColor(text(child(element, 'inactiveframecolor')), ctx, 'effect', 'inactiveframecolor', true, '#FFFFFFFF')!;
+  // Syllables only render in their active colors; a visibly different inactive
+  // color would never be seen, so surface it for manual inspection.
+  const alphaOf = (color: string): number => parseInt(color.slice(7, 9), 16);
+  if (inactiveColor !== activeColor && alphaOf(inactiveColor) > 0) ctx.inactiveColorAnomaly('effect', 'inactivecolor', activeColor, inactiveColor);
+  if (inactiveFrameColor !== frameColor && alphaOf(inactiveFrameColor) > 0) ctx.inactiveColorAnomaly('effect', 'inactiveframecolor', frameColor, inactiveFrameColor);
   return {
     font: { face, pointSize },
-    activeColor: sceneColor(text(child(element, 'activecolor')), ctx, 'effect', 'activecolor', true, '#FFFFFFFF')!,
-    inactiveColor: sceneColor(text(child(element, 'inactivecolor')), ctx, 'effect', 'inactivecolor', true, '#FFFFFFFF')!,
-    frameColor: sceneColor(text(child(element, 'framecolor')), ctx, 'effect', 'framecolor', true, '#FFFFFFFF')!,
-    inactiveFrameColor: sceneColor(text(child(element, 'inactiveframecolor')), ctx, 'effect', 'inactiveframecolor', true, '#FFFFFFFF')!,
+    activeColor,
+    inactiveColor,
+    frameColor,
+    inactiveFrameColor,
     frameType: sceneEnum(text(child(element, 'frametype')), FRAME_TYPES, ctx, 'effect', 'frametype', true, 'FrameThin'),
     alignment: sceneEnum(text(child(element, 'alignment')), ALIGNMENTS, ctx, 'effect', 'alignment', true, 'Center'),
     trajectory: parseMotion(text(child(element, 'trajectory')), TRAJECTORY_NAMES, ctx, 'effect', 'trajectory'),

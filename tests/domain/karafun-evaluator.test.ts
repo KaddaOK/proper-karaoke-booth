@@ -1,0 +1,100 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { parseKaraFunScene } from '../../src/domain/karafun-scene';
+import { evaluateKaraFunScene, type KaraFunDrawItem } from '../../src/domain/karafun-evaluator';
+
+const kit = (karaokeInside: string, effectFields: string) =>
+  `<root><karaoke version="1.0" producer="Recisio" duration="100">${karaokeInside}</karaoke>` +
+  `<files><file index="0" label="bg.jpg"/></files>` +
+  `<effect><id>1</id><inpractice>0</inpractice><enabled>-1</enabled><locked>0</locked>${effectFields}</effect></root>`;
+
+const textKit = (karaokeInside: string, fields: string) => parseKaraFunScene(kit(karaokeInside, fields));
+
+const syllables = (items: KaraFunDrawItem[]) => items.filter(item => item.kind === 'syllable');
+
+test('evaluator shows a syllable only from its sync timestamp, in its active colors', () => {
+  // sync 0s, 1s, 5s for "do re mi"; line end = 5s.
+  const scene = textKit('',
+    '<sync0>0,100,500</sync0><font>F.ttf*20</font>' +
+    '<activecolor>FF0000</activecolor><inactivecolor>00FF0000</inactivecolor>' +
+    '<framecolor>FFFFFF</framecolor><inactiveframecolor>00000000</inactiveframecolor>' +
+    '<textcount>3</textcount><text0>do re mi</text0>');
+
+  const before = syllables(evaluateKaraFunScene(scene, 0.5));
+  assert.deepEqual(before.map(item => item.text), ['do']);
+  assert.equal(before[0].fill, '#FF0000FF');
+  assert.equal(before[0].outline, '#FFFFFFFF');
+
+  // After the second syllable appears, the first is still live (line end 5s).
+  const middle = syllables(evaluateKaraFunScene(scene, 1.5));
+  assert.deepEqual(middle.map(item => item.text), ['do', 're']);
+
+  // Each syllable expires at the line end (5s); the last one holds 3s past
+  // its own start (8s), then the line resolves.
+  assert.deepEqual(syllables(evaluateKaraFunScene(scene, 5.5)).map(item => item.text), ['mi']);
+  assert.equal(syllables(evaluateKaraFunScene(scene, 7.9)).length, 1);
+  assert.equal(syllables(evaluateKaraFunScene(scene, 8.1)).length, 0);
+});
+
+test('evaluator gives a single-syllable line the minimum lifetime before resolving', () => {
+  const scene = textKit('',
+    '<sync0>200</sync0><font>F.ttf*20</font><textcount>1</textcount><text0>solo</text0>');
+  assert.equal(syllables(evaluateKaraFunScene(scene, 1.9)).length, 0);
+  assert.equal(syllables(evaluateKaraFunScene(scene, 2.5)).length, 1);
+  assert.equal(syllables(evaluateKaraFunScene(scene, 4.9)).length, 1);
+  assert.equal(syllables(evaluateKaraFunScene(scene, 5.1)).length, 0); // 2s + 3s minimum
+});
+
+test('evaluator keeps syllables live through timing-only tokens that extend the line', () => {
+  // "hold" at 0s, timing-only "_" at 4s: the line stays live through 4s even
+  // though the 3s minimum alone would end "hold" at 3s.
+  const scene = textKit('',
+    '<sync0>0,400</sync0><font>F.ttf*20</font><textcount>2</textcount><text0>hold/_</text0>');
+  assert.equal(syllables(evaluateKaraFunScene(scene, 3.5)).length, 1);
+  assert.equal(syllables(evaluateKaraFunScene(scene, 4.1)).length, 0);
+});
+
+test('evaluator never draws inactive colors', () => {
+  // A visibly different inactive color pair is an anomaly the parser flags,
+  // but the evaluator must still render only the active pair.
+  const scene = textKit('',
+    '<sync0>100</sync0><font>F.ttf*20</font>' +
+    '<activecolor>FF0000</activecolor><inactivecolor>00FF00</inactivecolor>' +
+    '<framecolor>FFFFFF</framecolor><inactiveframecolor>000000</inactiveframecolor>' +
+    '<textcount>1</textcount><text0>hi</text0>');
+  assert.ok(scene.diagnostics.some(item => item.code === 'scene-inactive-color-anomaly'));
+  const items = syllables(evaluateKaraFunScene(scene, 1.5));
+  assert.equal(items.length, 1);
+  assert.equal(items[0].fill, '#FF0000FF');
+  assert.equal(items[0].outline, '#FFFFFFFF');
+});
+
+test('evaluator draws the event background and a decaying bump flash', () => {
+  const scene = textKit('<event id="1"><start>00:00:00,000</start><bgcolor>101010</bgcolor><bump/></event>',
+    '<sync0>1000</sync0><font>F.ttf*20</font><textcount>1</textcount><text0>late</text0>');
+  const items = evaluateKaraFunScene(scene, 0.1);
+  const background = items.find(item => item.kind === 'background');
+  assert.ok(background && background.kind === 'background');
+  assert.equal(background.color, '#101010FF');
+  const flash = items.find(item => item.kind === 'flash');
+  assert.ok(flash && flash.kind === 'flash');
+  assert.ok(flash.intensity > 0 && flash.intensity < 1);
+  // Flash decays out within BUMP_FLASH_SECONDS (0.4s).
+  assert.equal(evaluateKaraFunScene(scene, 0.5).some(item => item.kind === 'flash'), false);
+});
+
+test('evaluator under reduced motion keeps text and background but drops flashes', () => {
+  const scene = textKit('<event id="1"><start>00:00:00,000</start><bump/></event>',
+    '<sync0>5</sync0><font>F.ttf*20</font><textcount>1</textcount><text0>hi</text0>');
+  // Sampled inside the flash window (0.4s) with the syllable already on screen.
+  const items = evaluateKaraFunScene(scene, 0.1, { reducedMotion: true });
+  assert.equal(items.some(item => item.kind === 'flash'), false);
+  assert.deepEqual(syllables(items).map(item => item.text), ['hi']);
+});
+
+test('evaluator is pure and never throws on an empty scene or odd positions', () => {
+  const scene = parseKaraFunScene('<root><karaoke version="1.0" producer="Recisio" duration="100"/></root>');
+  assert.deepEqual(evaluateKaraFunScene(scene, 0), []);
+  assert.deepEqual(evaluateKaraFunScene(scene, -5), []);
+  assert.deepEqual(evaluateKaraFunScene(scene, Number.NaN), []);
+});
