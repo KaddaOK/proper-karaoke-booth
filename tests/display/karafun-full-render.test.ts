@@ -155,6 +155,28 @@ test('painter draws image layers farthest first and honors additive blending', (
   assert.equal(images[0].composite, 'source-over');
 });
 
+test('painter accepts the image cache instance directly without losing its receiver', async () => {
+  // The painter must invoke resolve as a method on the options object, not
+  // extract it: extracting drops `this` and crashes on a class instance.
+  const scene = sceneXml('',
+    '<effect><id>51</id><enabled>-1</enabled><depth>0</depth>' +
+    '<anim0>0|ChgBgImg:LibImage=bg.jpg,Effect=NoTransition,TransitionTime=0,TransType=Linear</anim0></effect>');
+  const previous = globalThis.createImageBitmap;
+  globalThis.createImageBitmap = async () => bitmap('bg.jpg');
+  try {
+    const images = new KaraFunSceneImages({ fetchBytes: async () => new Uint8Array([1, 2, 3, 4]).buffer });
+    images.use('gen-1');
+    await images.load('bg.jpg');
+    const context = new FakeContext();
+    assert.doesNotThrow(() => paintKaraFunFull(fakeCanvas(640, 480, context), scene, 0.5, { images }));
+    const drawn = context.ops.filter(op => op.op === 'image') as Array<Extract<Op, { op: 'image' }>>;
+    assert.deepEqual(drawn.map(image => image.label), ['bg.jpg']);
+  } finally {
+    if (previous) globalThis.createImageBitmap = previous;
+    else delete (globalThis as Record<string, unknown>).createImageBitmap;
+  }
+});
+
 test('painter slides an entering image one scene width and eases it into place', () => {
   const scene = sceneXml('',
     '<effect><id>51</id><enabled>-1</enabled>' +

@@ -112,9 +112,9 @@ function drawSyllable(context: CanvasRenderingContext2D, item: Extract<KaraFunDr
   context.restore();
 }
 
-function drawImage(context: CanvasRenderingContext2D, item: Extract<KaraFunDrawItem, { kind: 'image' }>, resolve: ((reference: string) => ImageBitmap | null) | undefined): void {
-  if (!item.image || !resolve) return;
-  const bitmap = resolve(item.image);
+function drawImage(context: CanvasRenderingContext2D, item: Extract<KaraFunDrawItem, { kind: 'image' }>, images: { resolve(reference: string): ImageBitmap | null } | undefined): void {
+  if (!item.image || !images) return;
+  const bitmap = images.resolve(item.image);
   if (!bitmap) return;
   const [slideX, slideY] = item.enter ? enterOffset(item.enter.effect, item.enter.progress) : [0, 0];
   const centerX = KARAFUN_SCENE_WIDTH / 2 + item.transform.x + slideX;
@@ -173,7 +173,7 @@ export function paintKaraFunFull(canvas: HTMLCanvasElement, scene: KaraFunScene,
   const images = items
     .filter((item): item is Extract<KaraFunDrawItem, { kind: 'image' }> => item.kind === 'image')
     .sort((a, b) => b.depth - a.depth);
-  for (const item of images) drawImage(context, item, options.images?.resolve);
+  for (const item of images) drawImage(context, item, options.images);
 
   // Backing-vocal text, farthest first as well.
   const syllables = items

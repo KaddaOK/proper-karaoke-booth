@@ -505,9 +505,14 @@ export function evaluateKaraFunScene(scene: KaraFunScene, positionSeconds: numbe
   const position = Number.isFinite(positionSeconds) ? Math.max(0, positionSeconds) : 0;
   const items: KaraFunDrawItem[] = [];
 
-  // Background color from the active event (if any).
-  const event = activeEvent(scene, position);
-  if (event?.bgcolor) items.push({ kind: 'background', color: event.bgcolor });
+  // Background color persists from the most recent event that sets one: a
+  // bump-only cue is a transient flash and must not reset the base color.
+  let background: KaraFunSceneEvent | null = null;
+  for (const candidate of scene.events) {
+    if (candidate.startSeconds <= position && candidate.bgcolor &&
+        (!background || candidate.startSeconds >= background.startSeconds)) background = candidate;
+  }
+  if (background) items.push({ kind: 'background', color: background.bgcolor! });
 
   // Image layers (including MilkDrop layers, which only contribute their
   // ChgColFilter grade — the preset visualizer itself is out of scope).
@@ -526,6 +531,7 @@ export function evaluateKaraFunScene(scene: KaraFunScene, positionSeconds: numbe
   }
 
   // Bump flash from the active event.
+  const event = activeEvent(scene, position);
   if (event?.bump && !reducedMotion) {
     const intensity = 1 - (position - event.startSeconds) / BUMP_FLASH_SECONDS;
     if (intensity > 0) items.push({ kind: 'flash', intensity: Math.min(1, intensity) });

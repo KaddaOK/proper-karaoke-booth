@@ -83,6 +83,29 @@ test('evaluator draws the event background and a decaying bump flash', () => {
   assert.equal(evaluateKaraFunScene(scene, 0.5).some(item => item.kind === 'flash'), false);
 });
 
+test('evaluator keeps the background through bump-only events', () => {
+  // A bgcolor event sets the persistent base; a later bump-only cue is a
+  // transient flash and must not reset the base color to neutral.
+  const scene = textKit(
+    '<event id="1"><start>00:00:00,000</start><bgcolor>101010</bgcolor></event>' +
+    '<event id="2"><start>00:00:02,000</start><bump/></event>' +
+    '<event id="3"><start>00:00:04,000</start><bump/></event>',
+    '<sync0>5000</sync0><font>F.ttf*20</font><textcount>1</textcount><text0>late</text0>');
+  const at = (position: number) => evaluateKaraFunScene(scene, position);
+  const backgroundColor = (position: number) => {
+    const item = at(position).find(entry => entry.kind === 'background');
+    return item && item.kind === 'background' ? item.color : null;
+  };
+  assert.equal(backgroundColor(0.1), '#101010FF');
+  // Inside the bump window: flash present, base color still drawn.
+  const flash = at(2.1).find(item => item.kind === 'flash');
+  assert.ok(flash && flash.kind === 'flash' && flash.intensity > 0);
+  assert.equal(backgroundColor(2.1), '#101010FF');
+  // After the flash decays the base color remains.
+  assert.equal(at(2.5).some(item => item.kind === 'flash'), false);
+  assert.equal(backgroundColor(4.2), '#101010FF');
+});
+
 test('evaluator under reduced motion keeps background and lyric text only', () => {
   const scene = parseKaraFunScene(
     '<root><karaoke version="1.0" producer="Recisio" duration="100">' +
