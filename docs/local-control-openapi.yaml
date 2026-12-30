@@ -1003,6 +1003,7 @@ components:
         showNextSingers: {type: boolean}
         showDisplayLogo: {type: boolean}
         singerDisplayFullscreen: {type: boolean}
+        preserveKaraFunColors: {type: boolean, default: false, description: 'Keep KaraFun-provided lyric colors on native songs instead of Booth pink for the primary singer.'}
         lyricBackdrop: {type: string, enum: [default, none, custom]}
         lyricBackdropFile: {$ref: '#/components/schemas/LocalPath'}
         pauseIntervalSeconds: {type: integer, minimum: 0, maximum: 300}

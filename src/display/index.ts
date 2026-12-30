@@ -24,7 +24,7 @@ type PlaybackCommon = { generation: string; src: string; status: 'playing' | 'pa
 type NativePlayback = PlaybackCommon & { kind: 'karafun' | 'tpvkit'; karaFun: { timing: KaraFunTiming | TpvKitTiming; durationSeconds: number; stems: KaraFunStemSource[]; stemVolumes: KaraFunStemVolumes }; backdropSrc: string | null; backdropKind?: 'image' | 'video' | 'cdg'; backdropLoop?: boolean };
 type PlaybackState = PlaybackCommon & { kind?: 'video' } | NativePlayback;
 const isNative = (state: PlaybackState | null): state is NativePlayback => state?.kind === 'karafun' || state?.kind === 'tpvkit';
-type DisplayState = { playback: PlaybackState | null; externalPlayback?: { title: string; singer: string }; next: string[]; logo: string | null; branding?: SingerDisplayBranding; shortcuts: Shortcuts; bumperVolume: number; applauseVolume: number; outputId?: string; fontFamily?: AppearanceFont; roomQrUrl?: string | null; roomQrTheme?: BoothTheme; adjustment?: DisplayTrackAdjustment; queue?: SingerQueueDisplayState };
+type DisplayState = { playback: PlaybackState | null; externalPlayback?: { title: string; singer: string }; next: string[]; logo: string | null; branding?: SingerDisplayBranding; shortcuts: Shortcuts; bumperVolume: number; applauseVolume: number; outputId?: string; fontFamily?: AppearanceFont; preserveKaraFunColors?: boolean; roomQrUrl?: string | null; roomQrTheme?: BoothTheme; adjustment?: DisplayTrackAdjustment; queue?: SingerQueueDisplayState };
 declare global { interface Window { tpvDisplay: { onSeek(callback: (value: unknown) => void): () => void; onQueuePage?(callback: (direction: -1 | 1) => void): () => void; onOutputRecovery?(callback: (value: unknown) => void): () => void; ready(): void; shortcut(action: ShortcutAction, generation?: string): void; mediaSession?(action: string, generation: string): void; event(event: unknown): void; bumperAck(value: unknown): void; bumperEvent(value: unknown): void; applauseResult?(value: unknown): void; onApplause?(callback: (request: ApplauseRequest) => void): () => void; onApplauseCommitted?(callback: () => void): () => void; onBumperCommand(callback: (request: BumperRequest) => void): () => void; subscribe(callback: (state: DisplayState) => void): () => void } } }
 let video = document.querySelector<HTMLVideoElement>('#video')!;
 let failedVideo: HTMLVideoElement | null = null;
@@ -76,6 +76,7 @@ let outputRevision = 0;
 let rerouteRequested = false;
 let shortcuts = DEFAULT_SHORTCUTS;
 let fontFamily: string | undefined;
+let preserveKaraFunColors = false;
 let lastTimelineReport = 0;
 let lastNativeCheckpoint = 0;
 let nativeAnimation: number | null = null;
@@ -137,7 +138,7 @@ function animateNativeLyrics(): void {
   if (kit) syncKitBackdrop(position, snapshot?.generation === current.generation && snapshot.status === 'playing');
   const style = kit && 'tpvkitStyle' in timing ? timing.tpvkitStyle : undefined;
   paintKaraFunLyrics(lyrics, timing, position, { fontFamily: style?.fontFamily ?? fontFamily,
-    ...(style ? { outlineColor: style.outlineColor, preserveAuthoredColors: true } : {}) });
+    ...(style ? { outlineColor: style.outlineColor, preserveAuthoredColors: true } : { preserveAuthoredColors: preserveKaraFunColors }) });
   nativeAnimation = window.requestAnimationFrame(animateNativeLyrics);
 }
 function nativeVisuals(state: NativePlayback): void {
@@ -512,6 +513,7 @@ window.tpvDisplay.subscribe(async (view) => {
   applausePlayer?.setVolume(view.applauseVolume);
   outputPreference = view.outputId ?? view.playback?.outputId ?? '';
   shortcuts = view.shortcuts;
+  preserveKaraFunColors = view.preserveKaraFunColors === true;
   const nextFont = appearanceFontStack(view.fontFamily);
   if (fontFamily !== nextFont) {
     fontFamily = nextFont;

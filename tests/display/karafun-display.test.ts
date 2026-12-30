@@ -40,8 +40,14 @@ test('native display isolates video events, serializes recovery, seeks, and cann
   }
   video = new FakeMedia(); const backdrop = new FakeMedia(), kitImage = { hidden: true, src: '', hasAttribute(name: string) { return name === 'src' && !!this.src; }, getAttribute(name: string) { return name === 'src' ? this.src : null; }, removeAttribute(name: string) { if (name === 'src') this.src = ''; } }, waiting = { hidden: false }, caption = { textContent: '' }, next = { textContent: '' };
   const stage = { style: { backgroundColor: '' } };
+  const lyricDraws: { text: string; color: string }[] = [];
   const fakeCanvas = { width: 640, height: 360, clientWidth: 640, clientHeight: 360, getContext: () => ({
     setTransform() {}, clearRect() {}, save() {}, restore() {},
+    measureText: (text: string) => ({ width: text.length * 10 }),
+    strokeText() {}, fillText(text: string) { lyricDraws.push({ text, color: this.fillStyle }); },
+    beginPath() {}, arc() {}, fill() {}, stroke() {}, rect() {}, clip() {}, fillRect() {}, strokeRect() {},
+    font: '', direction: 'ltr', textAlign: 'left', textBaseline: 'middle', lineJoin: 'round', lineWidth: 1,
+    strokeStyle: '', fillStyle: '', globalAlpha: 1,
   }) };
   const frames = new Map<number, () => void>();
   let frameId = 0;
@@ -178,6 +184,24 @@ test('native display isolates video events, serializes recovery, seeks, and cann
     assert.equal(backdrop.src, ''); assert.equal(backdrop.paused, true);
     await publish(view({ ...imageKit, backdropSrc: 'https://example.test/image.png' })); tickFrame();
     assert.equal(kitImage.hidden, true); assert.equal(kitImage.src, '', 'foreign backdrop discarded');
+    // Native lyric colors follow the host preference: Booth pink by default,
+    // provider-authored colors only when the host opts in.
+    const colored = { ...common, generation: 'colored', src: 'tpv-media://play/colored', position: 2, kind: 'karafun',
+      karaFun: { durationSeconds: 10, stemVolumes: { 1: 1 }, timing: { durationSeconds: 10, bounds: { x: 0, y: 0, width: 640, height: 360 }, rightToLeft: false,
+        pages: [{ id: 1, startSeconds: 0, endSeconds: 10, fadeIn: { startSeconds: 0, durationSeconds: 0 }, fadeOut: { startSeconds: 9, durationSeconds: 1 },
+          activeColor: '#00FFFF', inactiveColor: '#FFFFFF', rightToLeft: false, trackId: null, voice: null,
+          lines: [{ id: 1, box: { x: 100, y: 200, width: 300, height: 40 }, leadIn: null, words: [],
+            syllables: [{ startSeconds: 1, endSeconds: 3, text: 'Hel' }, { startSeconds: 3, endSeconds: 4, text: 'lo' }] }],
+        }], countIns: [], tracks: [], files: [] },
+      stems: [{ id: 1, role: 'instrumental', src: 'tpv-media://karafun-stem/colored/1' }] } };
+    lyricDraws.length = 0;
+    await publish(view(colored)); tickFrame();
+    assert.ok(lyricDraws.some(draw => draw.color === '#d5167a'), 'the primary singer stays Booth pink by default');
+    assert.ok(!lyricDraws.some(draw => draw.color === '#00FFFF'), 'the authored highlight is replaced by pink');
+    lyricDraws.length = 0;
+    await publish({ ...view(colored), preserveKaraFunColors: true }); tickFrame();
+    assert.ok(lyricDraws.some(draw => draw.color === '#00FFFF'), 'host opt-in keeps the provider highlight');
+    assert.ok(!lyricDraws.some(draw => draw.color === '#d5167a'));
     await publish(view({ ...common, generation: 'new-video', kind: 'video' }));
     assert.equal(context.gains[0].gain.value, 0); assert.equal(video.paused, false); assert.equal(backdrop.paused, true);
     assert.equal(kitImage.hidden, true); assert.equal(stage.style.backgroundColor, '');
