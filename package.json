@@ -17,7 +17,8 @@
     "package:linux": "npm run typecheck && node scripts/package-app.mjs linux",
     "package:mac": "npm run typecheck && node scripts/package-app.mjs mac",
     "build:mobile": "node scripts/build-mobile.mjs",
-    "dev:mobile": "vite --config vite.mobile.config.mts"
+    "dev:mobile": "vite --config vite.mobile.config.mts",
+    "preview:karafun": "node scripts/karafun-preview.mjs"
   },
   "dependencies": {
     "@capacitor/core": "8.6.2",

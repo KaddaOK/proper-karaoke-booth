@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>KaraFun full-fidelity preview</title>
+  <style>
+    :root { color-scheme: dark; }
+    body {
+      margin: 0; padding: 16px; background: #14161a; color: #e8eaed;
+      font: 14px/1.45 system-ui, sans-serif; display: flex; flex-direction: column; gap: 12px;
+    }
+    h1 { font-size: 16px; margin: 0; font-weight: 600; }
+    .controls { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
+    .controls label { display: flex; gap: 6px; align-items: center; }
+    select, button, input[type="file"] {
+      background: #23262c; color: inherit; border: 1px solid #3a3f47; border-radius: 6px; padding: 4px 8px;
+    }
+    button { cursor: pointer; min-width: 72px; }
+    #position { flex: 1 1 240px; min-width: 180px; }
+    #stage { display: flex; justify-content: center; }
+    canvas { background: #000; border: 1px solid #3a3f47; border-radius: 4px; max-width: 100%; height: auto; }
+    .status { display: flex; gap: 16px; flex-wrap: wrap; color: #9aa0a6; font-variant-numeric: tabular-nums; }
+    #error { color: #f28b82; white-space: pre-wrap; }
+    details { color: #9aa0a6; }
+    details ul { margin: 6px 0; padding-left: 20px; max-height: 200px; overflow: auto; }
+    .hint { color: #9aa0a6; }
+  </style>
+</head>
+<body>
+  <h1>KaraFun full-fidelity renderer preview</h1>
+  <div class="controls">
+    <label>Scene
+      <select id="scene"></select>
+    </label>
+    <label>Kit file
+      <input type="file" id="kit" accept=".kit,application/octet-stream">
+    </label>
+    <button id="play" type="button">Play</button>
+    <input type="range" id="position" min="0" max="16" step="0.01" value="0">
+    <label>Speed
+      <select id="speed">
+        <option value="0.25">0.25×</option>
+        <option value="0.5">0.5×</option>
+        <option value="1" selected>1×</option>
+        <option value="2">2×</option>
+      </select>
+    </label>
+    <label>Aspect
+      <select id="aspect">
+        <option value="16:9" selected>16:9</option>
+        <option value="16:10">16:10</option>
+        <option value="4:3">4:3</option>
+      </select>
+    </label>
+    <label><input type="checkbox" id="reduced"> Reduced motion</label>
+  </div>
+  <div id="stage"><canvas id="preview"></canvas></div>
+  <div class="status">
+    <span id="time">0.00 s / 16.00 s</span>
+    <span id="frame">frame: –</span>
+    <span id="info"></span>
+  </div>
+  <div id="error"></div>
+  <details id="diagnostics" hidden>
+    <summary>Scene diagnostics</summary>
+    <ul id="diagnostics-list"></ul>
+  </details>
+  <p class="hint">Synthetic scenes are generated in the page; a selected kit is parsed locally in this
+    browser tab and never uploaded or stored. Kit fonts register under their manifest labels; text
+    layers whose face is missing fall back to the default family.</p>
+  <script src="./karafun-preview.js"></script>
+</body>
+</html>
