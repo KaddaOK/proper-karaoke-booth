@@ -214,6 +214,38 @@ test('evaluator suppresses layers listed in hiddenLayers', () => {
   assert.equal(syllables(items).length, 1);
 });
 
+test('evaluator lays out split syllables flush inside a word and gaps between words', () => {
+  const scene = textKit('',
+    '<sync0>0,100,200</sync0><font>F.ttf*20</font><textcount>3</textcount><text0>se/ven six</text0>');
+  const at = syllables(evaluateKaraFunScene(scene, 2.5));
+  assert.deepEqual(at.map(item => item.text), ['se', 'ven', 'six']);
+  const [se, ven, six] = at.map(item => item.transform.x);
+  // Font 20 → average char width 11 and a 6-unit word gap: "ven" sits flush
+  // after "se" (two chars), while "six" earns the between-word gap.
+  assert.equal(ven - se, 2 * 11);
+  assert.equal(six - ven, 3 * 11 + 6);
+});
+
+test('evaluator rises PlainBottomToTop syllables from below their anchor', () => {
+  const scene = textKit('',
+    '<sync0>0</sync0><font>F.ttf*20</font>' +
+    '<trajectory>PlainBottomToTop*1*1*4.756828*1</trajectory>' +
+    '<textcount>1</textcount><text0>five</text0>');
+  const y = (position: number) => syllables(evaluateKaraFunScene(scene, position))[0].transform.y;
+  const early = y(0.5);
+  const late = y(1);
+  assert.ok(early > 240, 'the syllable spawns below the scene centre');
+  assert.ok(late < early, 'and rises over its lifetime');
+});
+
+test('evaluator keeps the text layer offsetz out of the camera projection', () => {
+  const scene = textKit('',
+    '<sync0>0</sync0><font>F.ttf*20</font><offsetz>30</offsetz><textcount>1</textcount><text0>five</text0>');
+  // offsetz stacks layers; it is not a camera distance, so it must not shrink
+  // glyphs through the depth projection.
+  assert.equal(syllables(evaluateKaraFunScene(scene, 1))[0].depth, 0);
+});
+
 test('evaluator is pure and never throws on an empty scene or odd positions', () => {
   const scene = parseKaraFunScene('<root><karaoke version="1.0" producer="Recisio" duration="100"/></root>');
   assert.deepEqual(evaluateKaraFunScene(scene, 0), []);

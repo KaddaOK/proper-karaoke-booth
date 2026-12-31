@@ -45,9 +45,6 @@ import type {
 export const KARAFUN_SCENE_WIDTH = 640;
 export const KARAFUN_SCENE_HEIGHT = 480;
 
-// Assumed engine frame cadence for driving shape-function inputs (see header).
-const FRAMES_PER_SECOND = 25;
-
 // Minimum on-screen lifetime for a single syllable. A syllable appears at its
 // sync timestamp in its active colors and stays visible until at least this
 // long after it appears, so single-syllable lines have an obvious resolution.
@@ -185,12 +182,13 @@ type KaraFunShape = (x: number) => [number, number, number];
 
 const zeroShape: KaraFunShape = () => [0, 0, 0];
 
-// Linear ramps shared by the trajectory family: `rise` starts 500/30 units
+// Linear ramps shared by the trajectory family: `rise` starts RAMP_UNITS/30
 // below the anchor and settles at it, `fall` starts above. Diagonals compose
 // these per axis (the engine inlines the diagonal lambdas; the per-axis
 // assignment below is a reconstruction consistent with the recovered ramps).
-const rise = (x: number): number => (500 - x) / 30;
-const fall = (x: number): number => (x - 500) / 30;
+const RAMP_UNITS = 500;
+const rise = (x: number): number => (RAMP_UNITS - x) / 30;
+const fall = (x: number): number => (x - RAMP_UNITS) / 30;
 
 const TRAJECTORY_SHAPES: Record<string, KaraFunShape> = {
   plainbottomtotop: (x) => [0, rise(x), 0],
@@ -240,17 +238,24 @@ const EFFECT_SHAPES: Record<string, KaraFunShape> = {
 };
 
 // Applies the *p1*p2*p3*p4 parameters to a shape's raw components: p1 scales
-// the frame input (clamped to [0.25, 16]), p2/p3/p4 scale the components with
-// p3 negated. Unknown or missing names produce the no-op shape (the engine's
-// fallback for unrecognized trajectory/effect names).
-export function karaFunMotionOffset(motion: KaraFunSceneMotion | null | undefined, frames: number): [number, number, number] {
+// the frame input (clamped to [0.25, 16]), p2/p3/p4 scale the components. The
+// engine negates component 1 because its world Y axis points up while screen Y
+// points down; these offsets are already screen-space (down positive), so p3
+// applies as-is — ground truth: PlainBottomToTop rises from below its anchor.
+// Unknown or missing names produce the no-op shape (the engine's fallback for
+// unrecognized trajectory/effect names).
+export function karaFunMotionOffset(motion: KaraFunSceneMotion | null | undefined, lifeT: number, xLimit?: number): [number, number, number] {
   if (!motion) return [0, 0, 0];
   const name = motion.name.toLowerCase();
   const shape = TRAJECTORY_SHAPES[name] || EFFECT_SHAPES[name] || zeroShape;
   const [p1, p2, p3, p4] = motion.params;
   const speed = Math.min(16, Math.max(0.25, p1));
-  const [c0, c1, c2] = shape(frames * speed);
-  return [c0 * p2, c1 * -p3, c2 * p4];
+  // The shape input advances across the syllable's normalized lifetime, so the
+  // recovered ramp plays out over the display window; p1 speeds the input up
+  // and the shape holds its completed state past the input limit.
+  const x = Math.min(RAMP_UNITS * clamp01(lifeT) * speed, xLimit ?? RAMP_UNITS);
+  const [c0, c1, c2] = shape(x);
+  return [c0 * p2, c1 * p3, c2 * p4];
 }
 
 // ── Color helpers ───────────────────────────────────────────────────────────
@@ -347,6 +352,7 @@ type KaraFunTimedSyllable = {
   lineIndex: number;
   text: string;
   timingOnly: boolean;
+  wordStart: boolean;
   startSeconds: number | null;
 };
 
@@ -357,7 +363,7 @@ function timedSyllables(layer: KaraFunSceneTextLayer): KaraFunTimedSyllable[] {
   const out: KaraFunTimedSyllable[] = [];
   for (const line of layer.lines) {
     for (const syllable of line.syllables) {
-      out.push({ lineIndex: line.index, text: syllable.text, timingOnly: syllable.timingOnly, startSeconds: syllable.startSeconds });
+      out.push({ lineIndex: line.index, text: syllable.text, timingOnly: syllable.timingOnly, wordStart: syllable.wordStart, startSeconds: syllable.startSeconds });
     }
   }
   return out;
@@ -377,19 +383,26 @@ function lineEnds(syllables: KaraFunTimedSyllable[]): Map<number, number> {
 // Horizontal layout for one line: syllables are positioned as if the whole
 // line were on screen (fixed slots, stable as syllables appear). Widths are
 // approximated from character counts against the font point size; the
-// renderer may refine with real font metrics. Returns each syllable's x
-// offset from the line's left edge and the line's total width.
+// renderer may refine with real font metrics. A gap is inserted between words
+// only: syllables that split one word ("se/ven") sit flush against each other
+// so the word reads as a single word even though its halves activate at
+// different times. Returns each syllable's x offset from the line's left edge
+// and the line's total width.
 function lineLayout(layer: KaraFunSceneTextLayer, syllables: KaraFunTimedSyllable[], lineIndex: number): { offsets: Map<number, number>; width: number } {
   const offsets = new Map<number, number>();
   const pointSize = layer.font.pointSize > 0 ? layer.font.pointSize : 16;
   const averageCharWidth = pointSize * 0.55;
+  const wordGap = pointSize * 0.3;
   let cursor = 0;
   let slot = 0;
+  let drawn = 0;
   for (const syllable of syllables) {
     if (syllable.lineIndex !== lineIndex) continue;
     if (!syllable.timingOnly) {
+      if (drawn > 0 && syllable.wordStart) cursor += wordGap;
       offsets.set(slot, cursor);
-      cursor += Math.max(1, syllable.text.length) * averageCharWidth + pointSize * 0.25;
+      cursor += Math.max(1, syllable.text.length) * averageCharWidth;
+      drawn += 1;
     }
     slot += 1;
   }
@@ -413,7 +426,6 @@ function evaluateTextLayer(layer: KaraFunSceneTextLayer, position: number, reduc
 
   const offsetX = sampleTrack(layerTrack(layer, 'offsetX'), position, layer.offsetX).value as number;
   const offsetY = sampleTrack(layerTrack(layer, 'offsetY'), position, layer.offsetY).value as number;
-  const offsetZ = sampleTrack(layerTrack(layer, 'offsetZ'), position, layer.offsetZ).value as number;
 
   const items: KaraFunDrawItem[] = [];
   const anchorX = KARAFUN_SCENE_WIDTH / 2 + offsetX;
@@ -445,14 +457,22 @@ function evaluateTextLayer(layer: KaraFunSceneTextLayer, position: number, reduc
       if (layer.isFade && !reducedMotion) {
         alpha = Math.min(clamp01((position - start) / LINE_FADE_SECONDS), clamp01((end - position) / LINE_FADE_SECONDS));
       }
-      const frames = reducedMotion ? 0 : (position - start) * FRAMES_PER_SECOND;
-      const [tx, ty, tz] = karaFunMotionOffset(trajectory, frames);
-      const [ex, ey, ez] = karaFunMotionOffset(layer.selTextEffect, frames);
+      const lifeT = reducedMotion ? 0 : clamp01((position - start) / Math.max(0.001, end - start));
+      const [tx, ty, tz] = karaFunMotionOffset(trajectory, lifeT);
+      // The selection-effect quadratics (e.g. ZoomOutAndIn) return to zero
+      // depth at 16% into the ramp; past that the effect has completed, so hold
+      // the completed state instead of letting the raw quadratic drive depth
+      // negative and magnify the glyph without limit.
+      const [ex, ey, ez] = karaFunMotionOffset(layer.selTextEffect, lifeT, RAMP_UNITS * 0.16);
       items.push({
         kind: 'syllable',
         text: syllable.text,
         timingOnly: false,
-        depth: offsetZ + tz + ez,
+        // Only trajectory/effect depth reaches the camera projection. The
+        // layer's offsetZ is a stacking hint, not a camera distance: the
+        // reference renders offsetz=30 text at its authored size, so feeding
+        // it through the projection shrank the glyphs to a quarter scale.
+        depth: tz + ez,
         alpha,
         fill: activeColor,
         outline: frameColor,

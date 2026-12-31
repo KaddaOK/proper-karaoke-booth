@@ -25,7 +25,7 @@ export const KARAFUN_SCENE_MAX_DIAGNOSTICS = 500;
 export type KaraFunSceneEvent = { id: number; startSeconds: number; bgcolor: string | null; bump: boolean };
 export type KaraFunScenePageBorder = { id: number; activeBorderColor: string | null; inactiveBorderColor: string | null };
 export type KaraFunSceneFile = { id: number; label: string };
-export type KaraFunSceneSyllable = { text: string; timingOnly: boolean; startSeconds: number | null };
+export type KaraFunSceneSyllable = { text: string; timingOnly: boolean; wordStart: boolean; startSeconds: number | null };
 export type KaraFunSceneLine = { index: number; syllables: KaraFunSceneSyllable[] };
 export type KaraFunSceneMotion = { name: string; params: [number, number, number, number] };
 export type KaraFunSceneFont = { face: string | null; pointSize: number };
@@ -291,16 +291,24 @@ function parseTextFields(element: KaraFunXmlElement, ctx: ParseContext): Omit<Ka
     .sort((a, b) => a.index - b.index);
   const declaredCount = text(child(element, 'textcount'));
   if (declaredCount && /^\d+$/.test(declaredCount) && Number(declaredCount) !== lineNodes.length) ctx.countMismatch('effect', 'textcount', Number(declaredCount), lineNodes.length);
-  // Assign merged sync timestamps to syllables in line order; "_" tokens are timing-only.
+  // Assign merged sync timestamps to syllables in line order; "_" tokens are
+  // timing-only. Spaces separate words; "/" splits syllables inside one word,
+  // so split syllables like "se/ven" carry wordStart=false and lay out as a
+  // single word while still activating at their own timestamps.
   const lines: KaraFunSceneLine[] = [];
   let cursor = 0, tokens = 0;
   for (const { index, node } of lineNodes) {
     const syllables: KaraFunSceneSyllable[] = [];
-    for (const token of text(node).split(/[ \/]/)) {
-      if (!token) continue;
-      tokens++;
-      const timingOnly = token === '_';
-      syllables.push({ text: timingOnly ? '' : token, timingOnly, startSeconds: cursor < syncs.length ? syncs[cursor++] : null });
+    let wordStart = true;
+    for (const word of text(node).split(' ')) {
+      for (const token of word.split('/')) {
+        if (!token) continue;
+        tokens++;
+        const timingOnly = token === '_';
+        syllables.push({ text: timingOnly ? '' : token, timingOnly, wordStart, startSeconds: cursor < syncs.length ? syncs[cursor++] : null });
+        wordStart = false;
+      }
+      wordStart = true;
     }
     lines.push({ index, syllables });
   }

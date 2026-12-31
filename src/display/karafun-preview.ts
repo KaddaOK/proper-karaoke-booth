@@ -91,7 +91,7 @@ function buildScene(partial: Partial<KaraFunScene> = {}): KaraFunScene {
 }
 
 function syllable(text: string, startSeconds: number): KaraFunSceneSyllable {
-  return { text, timingOnly: false, startSeconds };
+  return { text, timingOnly: false, wordStart: true, startSeconds };
 }
 
 // ── Synthetic scenes ─────────────────────────────────────────────────────────

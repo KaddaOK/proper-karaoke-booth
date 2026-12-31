@@ -69,20 +69,24 @@ test('scene flags visibly different inactive colors as anomalies', () => {
 test('scene merges and sorts sync lists, assigns syllables in line order and marks timing-only tokens', () => {
   const result = parseKaraFunScene(scene('', textLayer(
     '<sync0>300,100</sync0><sync1>200</sync1><font>F.ttf*20</font>' +
-    '<textcount>2</textcount><text0>Black/_</text0><text1>hole sun/_</text1>',
+    '<textcount>2</textcount><text0>Black/_</text0><text1>hole su/n/_</text1>',
   )));
   if (result.layers[0].kind !== 'text') throw new Error('expected text layer');
   const layer = result.layers[0];
   assert.deepEqual(layer.sync, [1, 2, 3]);
+  // Spaces start a new word; "/" splits syllables inside one word ("su/n"),
+  // so later fragments of a word — including its trailing "_" timing slot —
+  // carry wordStart=false and lay out flush.
   assert.deepEqual(layer.lines, [
     { index: 0, syllables: [
-      { text: 'Black', timingOnly: false, startSeconds: 1 },
-      { text: '', timingOnly: true, startSeconds: 2 },
+      { text: 'Black', timingOnly: false, wordStart: true, startSeconds: 1 },
+      { text: '', timingOnly: true, wordStart: false, startSeconds: 2 },
     ] },
     { index: 1, syllables: [
-      { text: 'hole', timingOnly: false, startSeconds: 3 },
-      { text: 'sun', timingOnly: false, startSeconds: null },
-      { text: '', timingOnly: true, startSeconds: null },
+      { text: 'hole', timingOnly: false, wordStart: true, startSeconds: 3 },
+      { text: 'su', timingOnly: false, wordStart: true, startSeconds: null },
+      { text: 'n', timingOnly: false, wordStart: false, startSeconds: null },
+      { text: '', timingOnly: true, wordStart: false, startSeconds: null },
     ] },
   ]);
   assert.ok(hasCode(result.diagnostics, 'scene-sync-short'));
