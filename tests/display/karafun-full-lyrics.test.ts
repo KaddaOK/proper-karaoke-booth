@@ -84,12 +84,16 @@ test('full lyrics space words wider than the natural space advance', () => {
   assert.ok(second.x - first.x >= 5 * 10 + 10 * 1.4 - 0.001);
 });
 
-test('full lyrics slide the lead-in pill then ride the boundary until the line ends', () => {
+test('full lyrics slide the lead-in pill to the ink edge and never draw over singing words', () => {
   const { context, element } = canvas();
   // Mid lead-in: pill present (black ring plus active core).
   paintKaraFunFullLyrics(element, timing(), 20.2, { pixelRatio: 1 });
   const pillDuringLeadIn = context.fills.filter(fill => fill.color === '#02C5FD').length;
   assert.ok(pillDuringLeadIn >= 1);
+  // Mid wipe: the wipe recolors fills only; no pill or bar over the words.
+  const midWipe = canvas();
+  paintKaraFunFullLyrics(midWipe.element, timing(), 21.74, { pixelRatio: 1 });
+  assert.equal(midWipe.context.fills.filter(fill => fill.color === '#02C5FD').length, 0);
   // After the last syllable ends the pill is gone.
   const after = canvas();
   paintKaraFunFullLyrics(after.element, timing(), 23, { pixelRatio: 1 });

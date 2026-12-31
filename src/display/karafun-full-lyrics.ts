@@ -142,20 +142,17 @@ function paintPageLine(context: CanvasRenderingContext2D, page: KaraFunPage, lin
     context.restore();
   }
 
-  // Lead-in pill: slides from the authored bar start to the ink edge, then
-  // rides the wipe boundary until the line finishes singing.
+  // Lead-in pill: slides from the authored bar start until it touches the ink
+  // edge, then is gone. The wipe only recolors glyph fills; nothing is drawn
+  // on top of words once singing starts.
   const firstStart = flat[0]?.startSeconds ?? 0;
-  const lastEnd = flat[flat.length - 1]?.endSeconds ?? 0;
-  if (line.leadIn && position >= line.leadIn.startSeconds && position < lastEnd) {
+  if (line.leadIn && position >= line.leadIn.startSeconds && position < firstStart) {
     const pillTop = baseline - cap - outlineWidth;
     const pillHeight = cap + outlineWidth * 2;
-    let center: number;
-    if (!singing) {
-      const duration = firstStart - line.leadIn.startSeconds;
-      const progress = duration > 0 ? clamp((position - line.leadIn.startSeconds) / duration) : 1;
-      center = line.leadIn.x + (startX - line.leadIn.x) * progress;
-    } else center = boundary;
+    const duration = firstStart - line.leadIn.startSeconds;
+    const progress = duration > 0 ? clamp((position - line.leadIn.startSeconds) / duration) : 1;
     const coreWidth = PILL_CORE_WIDTH * fit;
+    const center = line.leadIn.x + (startX - coreWidth / 2 - line.leadIn.x) * progress;
     const radius = Math.min(PILL_RADIUS * fit, coreWidth / 2);
     context.save();
     context.beginPath();
