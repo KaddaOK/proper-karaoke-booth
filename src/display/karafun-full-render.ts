@@ -23,12 +23,13 @@ const NEUTRAL_BACKGROUND = '#000000';
 // Perspective projection for depth: a layer at depth d sits D units nearer
 // (d < 0) or farther (d > 0) than the nominal plane, and the lookAt camera
 // magnifies it by D/(D+d). Calibrated to observed kit behavior: depth −1 makes
-// a layer ~10% larger, −3 larger still. Negative depth = closer = larger.
-const DEPTH_DISTANCE = 11;
+// a layer ~10% larger, −3 larger still, and −9 fills the screen with a single
+// detail of a patterned backdrop (one ring of a ring-grid mask, say).
+const DEPTH_DISTANCE = 10;
 
 // Magnification cap, so an extreme depth value can never flip or blow up the
 // scale (the denominator would reach zero or go negative).
-const MAX_DEPTH_SCALE = 8;
+const MAX_DEPTH_SCALE = 10;
 
 function perspectiveScale(depth: number): number {
   const factor = Math.max(DEPTH_DISTANCE / MAX_DEPTH_SCALE, DEPTH_DISTANCE + depth);

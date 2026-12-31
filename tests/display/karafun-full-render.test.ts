@@ -178,12 +178,12 @@ test('painter magnifies a layer by its depth perspective and projects its offset
     '<anim0>0|ChgBgImg:LibImage=bg.jpg,Effect=NoTransition,TransitionTime=0,TransType=Linear|ChgFloatDepth:TargetFloat=-9,TransTime=0,TransType=Linear</anim0></effect>');
   const context = new FakeContext();
   paintKaraFunFull(fakeCanvas(640, 480, context), scene, 0.5, { images: resolveImages });
-  // Depth −9 projects to 11/(11−9) = 5.5x, and the layer's 100-unit offset from
-  // the scene center scales with it: the anchor lands at 320 + 100·5.5 = 870.
+  // Depth −9 projects to 10/(10−9) = 10x, and the layer's 100-unit offset from
+  // the scene center scales with it: the anchor lands at 320 + 100·10 = 1320.
   const scales = context.ops.filter(op => op.op === 'scale') as Array<Extract<Op, { op: 'scale' }>>;
-  assert.ok(scales.some(s => Math.abs(s.x - 5.5) < 0.001), 'depth -9 magnifies 5.5x');
+  assert.ok(scales.some(s => Math.abs(s.x - 10) < 0.001), 'depth -9 magnifies 10x');
   const moves = context.ops.filter(op => op.op === 'translate') as Array<Extract<Op, { op: 'translate' }>>;
-  assert.ok(moves.some(m => Math.abs(m.x - 870) < 0.001 && Math.abs(m.y - 240) < 0.001), 'offset projected from the scene center');
+  assert.ok(moves.some(m => Math.abs(m.x - 1320) < 0.001 && Math.abs(m.y - 240) < 0.001), 'offset projected from the scene center');
 });
 
 test('painter accepts the image cache instance directly without losing its receiver', async () => {
