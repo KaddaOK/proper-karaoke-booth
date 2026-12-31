@@ -159,14 +159,18 @@ test('painter keeps the neutral base when the kit declares no background event',
 });
 
 test('painter fills the whole canvas with the bump flash', () => {
-  const scene = sceneXml('<event id="1"><start>00:00:00,000</start><bump/></event>', '');
+  const scene = sceneXml('<event id="1"><start>00:00:00,000</start><bgcolor>#204060</bgcolor><bump/></event>', '');
   const context = new FakeContext();
-  paintKaraFunFull(fakeCanvas(960, 540, context), scene, 0.05, { images: resolveImages });
+  paintKaraFunFull(fakeCanvas(960, 540, context), scene, 0, { images: resolveImages });
   const fills = context.ops.filter(op => op.op === 'fill') as Array<Extract<Op, { op: 'fill' }>>;
   const flash = fills.find(fill => fill.composite === 'lighter');
   assert.ok(flash, 'the bump flash is drawn');
   assert.equal(flash.width, 960);
   assert.equal(flash.height, 540);
+  // The pulse lifts the frame in its own background color at a tenth peak
+  // opacity instead of whiting it out.
+  assert.equal(flash.color, '#204060FF');
+  assert.equal(flash.alpha, 0.1);
 });
 
 // ── Images ────────────────────────────────────────────────────────────────────

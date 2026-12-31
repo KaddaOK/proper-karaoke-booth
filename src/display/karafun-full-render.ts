@@ -21,6 +21,10 @@ import type { KaraFunScene } from '../domain/karafun-scene';
 // reduced-motion fallback).
 const NEUTRAL_BACKGROUND = '#000000';
 
+// Bump-flash peak opacity. The cue reads as a momentary on-beat lift of the
+// frame, not a whiteout, so the tint never covers the canvas at full strength.
+const BUMP_FLASH_ALPHA = 0.1;
+
 // Perspective projection for depth: a layer at depth d sits D units nearer
 // (d < 0) or farther (d > 0) than the nominal plane, and the lookAt camera
 // magnifies it by D/(D+d). Calibrated to observed kit behavior: depth −1 makes
@@ -332,8 +336,8 @@ export function paintKaraFunFull(canvas: HTMLCanvasElement, scene: KaraFunScene,
     if (item.kind === 'flash' && item.intensity > 0) {
       context.save();
       context.globalCompositeOperation = 'lighter';
-      context.globalAlpha = Math.max(0, Math.min(1, item.intensity));
-      context.fillStyle = '#FFFFFF';
+      context.globalAlpha = Math.max(0, Math.min(1, item.intensity)) * BUMP_FLASH_ALPHA;
+      context.fillStyle = item.color;
       context.fillRect(0, 0, canvas.width, canvas.height);
       context.restore();
     }

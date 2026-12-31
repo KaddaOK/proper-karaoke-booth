@@ -124,7 +124,9 @@ test('evaluator draws the event background and a decaying bump flash', () => {
   const flash = items.find(item => item.kind === 'flash');
   assert.ok(flash && flash.kind === 'flash');
   assert.ok(flash.intensity > 0 && flash.intensity < 1);
-  // Flash decays out within BUMP_FLASH_SECONDS (0.4s).
+  // The pulse is tinted with the scene's current background color, not white.
+  assert.equal(flash.color, '#101010FF');
+  // Flash decays out within BUMP_FLASH_SECONDS (0.25s).
   assert.equal(evaluateKaraFunScene(scene, 0.5).some(item => item.kind === 'flash'), false);
 });
 

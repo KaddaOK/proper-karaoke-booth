@@ -54,8 +54,10 @@ export const KARAFUN_SCENE_HEIGHT = 480;
 const MIN_SYLLABLE_LIFETIME_SECONDS = 3;
 
 // Bump-flash decay: intensity starts at 1 when the bumping event fires and
-// decays linearly to 0 over this window.
-const BUMP_FLASH_SECONDS = 0.4;
+// decays linearly to 0 over this window. The original player's bump cue is a
+// momentary brightness lift (captures show sub-0.3s luminance pulses), not a
+// sustained flash, so the window stays short.
+const BUMP_FLASH_SECONDS = 0.25;
 
 // Line fade envelope used when a text layer enables `isfade`: alpha ramps in
 // over this long from the line's start and out over it before the line ends.
@@ -91,7 +93,7 @@ export type KaraFunDrawTransform = { x: number; y: number; scale: number };
 export type KaraFunDrawItem =
   | { kind: 'background'; color: string }
   | { kind: 'filter'; color: string }
-  | { kind: 'flash'; intensity: number }
+  | { kind: 'flash'; intensity: number; color: string }
   | {
     kind: 'image';
     image: string | null;
@@ -252,22 +254,20 @@ const EFFECT_SHAPES: Record<string, KaraFunShape> = {
 // applies as-is — ground truth: PlainBottomToTop rises from below its anchor.
 // Unknown or missing names produce the no-op shape (the engine's fallback for
 // unrecognized trajectory/effect names).
-export function karaFunMotionOffset(motion: KaraFunSceneMotion | null | undefined, ageSeconds: number, lifeT: number, xLimit?: number): [number, number, number] {
+export function karaFunMotionOffset(motion: KaraFunSceneMotion | null | undefined, ageSeconds: number): [number, number, number] {
   if (!motion) return [0, 0, 0];
   const name = motion.name.toLowerCase();
   const isTrajectory = name in TRAJECTORY_SHAPES;
   const shape = TRAJECTORY_SHAPES[name] || EFFECT_SHAPES[name] || zeroShape;
   const [p1, p2, p3, p4] = motion.params;
   const speed = Math.min(16, Math.max(0.25, p1));
-  // Trajectories read their shape input straight off the playback clock: the
-  // engine precomputes one record per frame index and picks record[frame], so
-  // the ramp keeps advancing past its zero crossing instead of stopping at the
-  // syllable's lifetime. Selection effects keep the provisional lifetime-driven
-  // input (their own record scale is not recovered yet), holding the completed
-  // state past the input limit.
-  const x = isTrajectory
-    ? (TRAJECTORY_FRAME_BASE + Math.trunc(Math.fround(ageSeconds) * TRAJECTORY_FRAME_RATE)) * speed
-    : Math.min(RAMP_UNITS * clamp01(lifeT) * speed, xLimit ?? RAMP_UNITS);
+  // Both families read their shape input straight off the playback clock at the
+  // recovered 100 Hz: the engine precomputes one record per frame index and
+  // picks record[frame], so a shape keeps advancing past its zero crossing or
+  // quadratic vertex instead of freezing at the end of the syllable's window.
+  // Trajectories carry the frame base (ctor default 500); effects start at 0.
+  const frame = Math.trunc(Math.fround(ageSeconds) * TRAJECTORY_FRAME_RATE);
+  const x = (isTrajectory ? TRAJECTORY_FRAME_BASE + frame : frame) * speed;
   const [c0, c1, c2] = shape(x);
   return [c0 * p2, c1 * p3, c2 * p4];
 }
@@ -472,13 +472,12 @@ function evaluateTextLayer(layer: KaraFunSceneTextLayer, position: number, reduc
         alpha = Math.min(clamp01((position - start) / LINE_FADE_SECONDS), clamp01((end - position) / LINE_FADE_SECONDS));
       }
       const age = reducedMotion ? 0 : Math.max(0, position - start);
-      const lifeT = reducedMotion ? 0 : clamp01(age / Math.max(0.001, end - start));
-      const [tx, ty, tz] = karaFunMotionOffset(trajectory, age, lifeT);
-      // The selection-effect quadratics (e.g. ZoomOutAndIn) return to zero
-      // depth at 16% into the ramp; past that the effect has completed, so hold
-      // the completed state instead of letting the raw quadratic drive depth
-      // negative and magnify the glyph without limit.
-      const [ex, ey, ez] = karaFunMotionOffset(layer.selTextEffect, age, lifeT, RAMP_UNITS * 0.16);
+      const [tx, ty, tz] = karaFunMotionOffset(trajectory, age);
+      // Effects run on the same clock without a frame base, so their quadratics
+      // keep advancing past the zero crossing or vertex: a ZoomOutAndIn glyph
+      // magnifies past its start size until it leaves the screen instead of
+      // freezing at the completed state.
+      const [ex, ey, ez] = karaFunMotionOffset(layer.selTextEffect, age);
       items.push({
         kind: 'syllable',
         text: syllable.text,
@@ -608,11 +607,14 @@ export function evaluateKaraFunScene(scene: KaraFunScene, positionSeconds: numbe
     items.push(...evaluateTextLayer(layer, position, reducedMotion));
   });
 
-  // Bump flash from the active event.
+  // Bump flash from the active event. The tint carries the scene's current
+  // background color so the pulse lifts within the frame's own palette instead
+  // of whiting it out; before any bgcolor event the tint is black, which the
+  // additive pass contributes nothing to.
   const event = activeEvent(scene, position);
   if (event?.bump && !reducedMotion) {
     const intensity = 1 - (position - event.startSeconds) / BUMP_FLASH_SECONDS;
-    if (intensity > 0) items.push({ kind: 'flash', intensity: Math.min(1, intensity) });
+    if (intensity > 0) items.push({ kind: 'flash', intensity: Math.min(1, intensity), color: background?.bgcolor ?? '#000000' });
   }
 
   return items;
