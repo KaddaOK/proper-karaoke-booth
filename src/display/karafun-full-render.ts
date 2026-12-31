@@ -7,10 +7,14 @@ import {
 import type { KaraFunScene } from '../domain/karafun-scene';
 
 // Canvas 2D painter for the full-fidelity KaraFun scene renderer. It consumes
-// the evaluator's draw list (every visual derives from song position) and maps
-// the kit's 640×480 scene space into the canvas with a centered contain
-// letterbox. Primary lyrics, count-ins and progress bars are NOT drawn here —
-// the booth lyric painter keeps its own transparent canvas on top.
+// the evaluator's draw list (every visual derives from song position). The
+// kit's 640×480 scene space maps into the canvas with a centered contain
+// letterbox, but ONLY for positioned content (image layers and backing-vocal
+// text, which stay anchored to the primary lyrics). Background colors, color
+// grades and bump flashes are canvas-wide effects: they fill the whole canvas
+// so no letterbox bars are visible. Primary lyrics, count-ins and progress bars
+// are NOT drawn here — the booth lyric painter keeps its own transparent canvas
+// on top.
 
 // Neutral canvas color when the kit provides no background event (also the
 // reduced-motion fallback).
@@ -152,21 +156,26 @@ export function paintKaraFunFull(canvas: HTMLCanvasElement, scene: KaraFunScene,
   const offsetY = (bitmapHeight - KARAFUN_SCENE_HEIGHT * scale) / 2;
   context.setTransform(1, 0, 0, 1, 0, 0);
   context.clearRect(0, 0, canvas.width, canvas.height);
-  // Neutral base over the whole canvas (including letterbox bars) so nothing
-  // behind the canvas shows through; a kit background event replaces it next.
+  // Neutral base over the whole canvas so nothing behind the canvas shows
+  // through; a kit background event replaces it next.
   context.fillStyle = NEUTRAL_BACKGROUND;
   context.fillRect(0, 0, canvas.width, canvas.height);
-  context.setTransform(scale, 0, 0, scale, offsetX, offsetY);
 
   const items = evaluateKaraFunScene(scene, position, { reducedMotion: options.reducedMotion === true });
 
-  // Background color (if the kit declares one) replaces the neutral base.
+  // Background color (if the kit declares one) replaces the neutral base. It
+  // fills the whole canvas, not just the scene rectangle: backgrounds are
+  // ambient, so no letterbox bars may show.
   for (const item of items) {
     if (item.kind === 'background') {
       context.fillStyle = item.color;
-      context.fillRect(0, 0, KARAFUN_SCENE_WIDTH, KARAFUN_SCENE_HEIGHT);
+      context.fillRect(0, 0, canvas.width, canvas.height);
     }
   }
+
+  // Positioned content lives in 640×480 scene space, centered and letterboxed
+  // so it stays anchored to the primary lyrics.
+  context.setTransform(scale, 0, 0, scale, offsetX, offsetY);
 
   // Image layers, farthest first (negative depth is closer). Stable sort keeps
   // same-depth layers in scene order.
@@ -182,13 +191,16 @@ export function paintKaraFunFull(canvas: HTMLCanvasElement, scene: KaraFunScene,
   const fallbackFamily = options.fontFamily || DEFAULT_FONT_FAMILY;
   for (const item of syllables) drawSyllable(context, item, fallbackFamily);
 
-  // Color grade over the whole scene (the kit's filter is assumed to be a
-  // global grade, not per-layer), then the bump flash on top of everything.
+  // Canvas-wide effects return to device space and fill the whole canvas.
+  context.setTransform(1, 0, 0, 1, 0, 0);
+
+  // Color grade over everything (the kit's filter is assumed to be a global
+  // grade, not per-layer), then the bump flash on top.
   for (const item of items) {
     if (item.kind === 'filter' && alphaOf(item.color) > 0) {
       context.save();
       context.fillStyle = item.color;
-      context.fillRect(0, 0, KARAFUN_SCENE_WIDTH, KARAFUN_SCENE_HEIGHT);
+      context.fillRect(0, 0, canvas.width, canvas.height);
       context.restore();
     }
   }
@@ -198,7 +210,7 @@ export function paintKaraFunFull(canvas: HTMLCanvasElement, scene: KaraFunScene,
       context.globalCompositeOperation = 'lighter';
       context.globalAlpha = Math.max(0, Math.min(1, item.intensity));
       context.fillStyle = '#FFFFFF';
-      context.fillRect(0, 0, KARAFUN_SCENE_WIDTH, KARAFUN_SCENE_HEIGHT);
+      context.fillRect(0, 0, canvas.width, canvas.height);
       context.restore();
     }
   }

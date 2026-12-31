@@ -83,15 +83,17 @@ const resolveImages = { resolve: (label: string) => bitmaps[label] ?? null };
 
 // ── Canvas mapping ────────────────────────────────────────────────────────────
 
-test('painter maps the 640x480 scene into the canvas with a centered contain letterbox', () => {
+test('painter maps positioned content into the canvas with a centered contain letterbox', () => {
   const scene = sceneXml('', '');
 
-  // 16:9 canvas: scene fits by height, bars on the sides.
+  // 16:9 canvas: scene fits by height, content bars on the sides.
   const wide = new FakeContext();
   paintKaraFunFull(fakeCanvas(960, 540, wide), scene, 0);
   const transforms = wide.ops.filter(op => op.op === 'setTransform').map(op => (op as Extract<Op, { op: 'setTransform' }>).values);
   assert.deepEqual(transforms[0], [1, 0, 0, 1, 0, 0]);
   assert.deepEqual(transforms[1], [1.125, 0, 0, 1.125, 120, 0]);
+  // Canvas-wide effects return to device space afterwards.
+  assert.deepEqual(transforms[transforms.length - 1], [1, 0, 0, 1, 0, 0]);
 
   // 4:3 canvas: exact fit, no bars.
   const exact = new FakeContext();
@@ -99,7 +101,7 @@ test('painter maps the 640x480 scene into the canvas with a centered contain let
   const exactTransforms = exact.ops.filter(op => op.op === 'setTransform').map(op => (op as Extract<Op, { op: 'setTransform' }>).values);
   assert.deepEqual(exactTransforms[1], [1, 0, 0, 1, 0, 0]);
 
-  // Taller-than-4:3 canvas: scene fits by width, bars top and bottom.
+  // Taller-than-4:3 canvas: scene fits by width, content bars top and bottom.
   const tall = new FakeContext();
   paintKaraFunFull(fakeCanvas(800, 600, tall), scene, 0);
   const scale = 800 / 640;
@@ -120,16 +122,19 @@ test('painter is a no-op when the canvas has no 2d context', () => {
 
 // ── Background ────────────────────────────────────────────────────────────────
 
-test('painter lays a neutral base and replaces it with the kit background color', () => {
+test('painter lays a neutral base and replaces it with a canvas-wide kit background color', () => {
   const scene = sceneXml('<event id="1"><start>00:00:00,000</start><bgcolor>#204060</bgcolor></event>', '');
   const context = new FakeContext();
-  paintKaraFunFull(fakeCanvas(640, 480, context), scene, 1, { images: resolveImages });
+  // 16:9 canvas: backgrounds are ambient, so the base and the kit color must
+  // cover the full canvas instead of stopping at the 640×480 scene rectangle.
+  paintKaraFunFull(fakeCanvas(960, 540, context), scene, 1, { images: resolveImages });
   const fills = context.ops.filter(op => op.op === 'fill') as Array<Extract<Op, { op: 'fill' }>>;
   assert.equal(fills[0].color, '#000000');
-  assert.equal(fills[0].width, 640);
+  assert.equal(fills[0].width, 960);
+  assert.equal(fills[0].height, 540);
   assert.equal(fills[1].color, '#204060FF');
-  assert.equal(fills[1].width, 640);
-  assert.equal(fills[1].height, 480);
+  assert.equal(fills[1].width, 960);
+  assert.equal(fills[1].height, 540);
 });
 
 test('painter keeps the neutral base when the kit declares no background event', () => {
@@ -137,6 +142,17 @@ test('painter keeps the neutral base when the kit declares no background event',
   paintKaraFunFull(fakeCanvas(640, 480, context), sceneXml('', ''), 1, { images: resolveImages });
   const fills = context.ops.filter(op => op.op === 'fill') as Array<Extract<Op, { op: 'fill' }>>;
   assert.deepEqual(fills.map(fill => fill.color), ['#000000']);
+});
+
+test('painter fills the whole canvas with the bump flash', () => {
+  const scene = sceneXml('<event id="1"><start>00:00:00,000</start><bump/></event>', '');
+  const context = new FakeContext();
+  paintKaraFunFull(fakeCanvas(960, 540, context), scene, 0.05, { images: resolveImages });
+  const fills = context.ops.filter(op => op.op === 'fill') as Array<Extract<Op, { op: 'fill' }>>;
+  const flash = fills.find(fill => fill.composite === 'lighter');
+  assert.ok(flash, 'the bump flash is drawn');
+  assert.equal(flash.width, 960);
+  assert.equal(flash.height, 540);
 });
 
 // ── Images ────────────────────────────────────────────────────────────────────
