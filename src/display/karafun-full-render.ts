@@ -7,14 +7,15 @@ import {
 import type { KaraFunScene } from '../domain/karafun-scene';
 
 // Canvas 2D painter for the full-fidelity KaraFun scene renderer. It consumes
-// the evaluator's draw list (every visual derives from song position). The
-// kit's 640×480 scene space maps into the canvas with a centered contain
-// letterbox, but ONLY for positioned content (image layers and backing-vocal
-// text, which stay anchored to the primary lyrics). Background colors, color
-// grades and bump flashes are canvas-wide effects: they fill the whole canvas
-// so no letterbox bars are visible. Primary lyrics, count-ins and progress bars
-// are NOT drawn here — the booth lyric painter keeps its own transparent canvas
-// on top.
+// the evaluator's draw list (every visual derives from song position). Image
+// layers map into the canvas with a centered COVER transform: the 640×480 scene
+// plane is scaled up until it covers the whole canvas (overflow cropped), so
+// backgrounds and effects reach all four edges at any aspect ratio. Backing-
+// vocal text keeps the centered CONTAIN mapping so it stays anchored to the
+// primary lyrics. Background colors, color grades and bump flashes are
+// canvas-wide effects: they fill the whole canvas so no letterbox bars are
+// visible. Primary lyrics, count-ins and progress bars are NOT drawn here — the
+// booth lyric painter keeps its own transparent canvas on top.
 
 // Neutral canvas color when the kit provides no background event (also the
 // reduced-motion fallback).
@@ -71,12 +72,14 @@ const DEFAULT_FONT_FAMILY = 'Arial, sans-serif';
 
 // Enter-transition slide for a ChgBgImg effect. The name is the travel
 // direction of the incoming image: MoveLeft enters from the right edge and
-// travels left. The outgoing image travels the same way one panel width ahead,
-// so the pair reads as a single panorama sliding across the screen. Every image
-// layer's texture is stretched across the 640×480 scene plane, so the panel is
-// always one plane wide: backdrop bitmaps narrower than the plane (flash masks)
-// must fill the screen without showing their edges, and wider ones (panorama
-// halves) must not appear zoomed in.
+// travels left. The outgoing image travels the same way one panel ahead, so the
+// pair reads as a single panorama sliding across the screen. Every image layer's
+// texture is stretched across the scene plane, and the slide/adjacency extent is
+// the plane's VISIBLE (cover-cropped) dimensions: the incoming image lands
+// exactly on the visible region and the outgoing one clears it exactly, at any
+// aspect ratio. Backdrop bitmaps narrower than the plane (flash masks) fill the
+// screen without showing their edges, and wider ones (panorama halves) do not
+// appear zoomed in.
 const ENTER_SLIDES: Record<string, [number, number]> = {
   moveleft: [1, 0],
   moveright: [-1, 0],
@@ -173,19 +176,20 @@ function tintedSurface(bitmap: ImageBitmap, rgb: string): CanvasImageSource {
   return surface;
 }
 
-function drawImage(context: CanvasRenderingContext2D, item: Extract<KaraFunDrawItem, { kind: 'image' }>, images: { resolve(reference: string): ImageBitmap | null } | undefined, deviceScale: number, composite: NonNullable<KaraFunFullRenderOptions['opacityComposite']>): void {
+function drawImage(context: CanvasRenderingContext2D, item: Extract<KaraFunDrawItem, { kind: 'image' }>, images: { resolve(reference: string): ImageBitmap | null } | undefined, deviceScale: number, extentWidth: number, extentHeight: number, composite: NonNullable<KaraFunFullRenderOptions['opacityComposite']>): void {
   if (!item.image || !images) return;
   const bitmap = images.resolve(item.image);
   if (!bitmap) return;
   const tintRgb = item.tint.slice(1, 7).toLowerCase();
   const sourceOf = (source: ImageBitmap): CanvasImageSource =>
     tintRgb === 'ffffff' ? source : tintedSurface(source, tintRgb);
-  // Textures are stretched across the scene plane, so slide and adjacency
-  // geometry use the plane's dimensions rather than the bitmap's pixels.
+  // Textures are stretched across the whole scene plane; slide and adjacency
+  // geometry use the plane's visible (cover-cropped) dimensions so a push lands
+  // the incoming image exactly on the visible region at any aspect ratio.
   const drawWidth = KARAFUN_SCENE_WIDTH;
   const drawHeight = KARAFUN_SCENE_HEIGHT;
   const [slideX, slideY] = item.enter
-    ? enterOffset(item.enter.effect, item.enter.progress, drawWidth, drawHeight)
+    ? enterOffset(item.enter.effect, item.enter.progress, extentWidth, extentHeight)
     : [0, 0];
   const perspective = perspectiveScale(item.depth);
   const center = projectPoint(
@@ -255,10 +259,21 @@ export function paintKaraFunFull(canvas: HTMLCanvasElement, scene: KaraFunScene,
   const context = canvas.getContext('2d');
   if (!context) return;
 
-  // Centered contain mapping from 640×480 scene space into device pixels.
-  const scale = Math.min(bitmapWidth / KARAFUN_SCENE_WIDTH, bitmapHeight / KARAFUN_SCENE_HEIGHT);
-  const offsetX = (bitmapWidth - KARAFUN_SCENE_WIDTH * scale) / 2;
-  const offsetY = (bitmapHeight - KARAFUN_SCENE_HEIGHT * scale) / 2;
+  // Centered CONTAIN mapping from 640×480 scene space into device pixels: the
+  // backing-vocal text stays anchored to the primary lyrics. Image layers use a
+  // centered COVER mapping instead (scaled up to cover the whole canvas, overflow
+  // cropped) so backgrounds and effects reach all four edges at any aspect ratio.
+  const containScale = Math.min(bitmapWidth / KARAFUN_SCENE_WIDTH, bitmapHeight / KARAFUN_SCENE_HEIGHT);
+  const containOffsetX = (bitmapWidth - KARAFUN_SCENE_WIDTH * containScale) / 2;
+  const containOffsetY = (bitmapHeight - KARAFUN_SCENE_HEIGHT * containScale) / 2;
+  const coverScale = Math.max(bitmapWidth / KARAFUN_SCENE_WIDTH, bitmapHeight / KARAFUN_SCENE_HEIGHT);
+  const coverOffsetX = (bitmapWidth - KARAFUN_SCENE_WIDTH * coverScale) / 2;
+  const coverOffsetY = (bitmapHeight - KARAFUN_SCENE_HEIGHT * coverScale) / 2;
+  // The plane's VISIBLE (cover-cropped) dimensions in scene units: the part of
+  // the 640×480 plane that actually maps into the canvas. A backdrop push slides
+  // by this extent so the incoming image lands exactly on the visible region.
+  const extentWidth = Math.min(KARAFUN_SCENE_WIDTH, bitmapWidth / coverScale);
+  const extentHeight = Math.min(KARAFUN_SCENE_HEIGHT, bitmapHeight / coverScale);
   context.setTransform(1, 0, 0, 1, 0, 0);
   context.clearRect(0, 0, canvas.width, canvas.height);
   // Neutral base over the whole canvas so nothing behind the canvas shows
@@ -278,23 +293,27 @@ export function paintKaraFunFull(canvas: HTMLCanvasElement, scene: KaraFunScene,
     }
   }
 
-  // Positioned content lives in 640×480 scene space, centered and letterboxed
-  // so it stays anchored to the primary lyrics.
-  context.setTransform(scale, 0, 0, scale, offsetX, offsetY);
-
   // Image layers, farthest first (negative depth is closer). Stable sort keeps
-  // same-depth layers in scene order.
+  // same-depth layers in scene order. Drawn under the cover mapping so every
+  // texture (stretched across the plane) covers the whole canvas.
   const images = items
     .filter((item): item is Extract<KaraFunDrawItem, { kind: 'image' }> => item.kind === 'image')
     .sort((a, b) => b.depth - a.depth);
-  for (const item of images) drawImage(context, item, options.images, scale, options.opacityComposite ?? 'source-over');
+  if (images.length > 0) {
+    context.setTransform(coverScale, 0, 0, coverScale, coverOffsetX, coverOffsetY);
+    for (const item of images) drawImage(context, item, options.images, coverScale, extentWidth, extentHeight, options.opacityComposite ?? 'source-over');
+  }
 
-  // Backing-vocal text, farthest first as well.
+  // Backing-vocal text, farthest first as well. Kept in the contain-mapped scene
+  // space so it stays anchored to the primary lyrics.
   const syllables = items
     .filter((item): item is Extract<KaraFunDrawItem, { kind: 'syllable' }> => item.kind === 'syllable')
     .sort((a, b) => b.depth - a.depth);
-  const fallbackFamily = options.fontFamily || DEFAULT_FONT_FAMILY;
-  for (const item of syllables) drawSyllable(context, item, fallbackFamily);
+  if (syllables.length > 0) {
+    context.setTransform(containScale, 0, 0, containScale, containOffsetX, containOffsetY);
+    const fallbackFamily = options.fontFamily || DEFAULT_FONT_FAMILY;
+    for (const item of syllables) drawSyllable(context, item, fallbackFamily);
+  }
 
   // Canvas-wide effects return to device space and fill the whole canvas.
   context.setTransform(1, 0, 0, 1, 0, 0);

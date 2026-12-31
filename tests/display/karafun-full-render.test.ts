@@ -84,30 +84,43 @@ const resolveImages = { resolve: (label: string) => bitmaps[label] ?? null };
 
 // ── Canvas mapping ────────────────────────────────────────────────────────────
 
-test('painter maps positioned content into the canvas with a centered contain letterbox', () => {
-  const scene = sceneXml('', '');
+test('painter covers the canvas with image layers and contain-letterboxes backing text', () => {
+  // One image layer and one backing-vocal text layer, so both mappings appear.
+  const scene = sceneXml(
+    '<event id="1"><start>00:00:00,000</start><bgcolor>#204060</bgcolor></event>',
+    '<effect><id>51</id><enabled>-1</enabled>' +
+    '<anim0>0|ChgBgImg:LibImage=bg.jpg,Effect=NoTransition,TransitionTime=0,TransType=Linear</anim0></effect>' +
+    '<effect><id>1</id><enabled>-1</enabled><sync0>0</sync0><font>F.ttf*20</font><textcount>1</textcount><text0>hi</text0></effect>',
+  );
 
-  // 16:9 canvas: scene fits by height, content bars on the sides.
+  // 16:9 canvas: image layers COVER (scale by width, overflow cropped top and
+  // bottom so they reach the screen edges), while backing text stays CONTAIN
+  // (letterboxed on the sides, anchored to the primary lyrics).
   const wide = new FakeContext();
-  paintKaraFunFull(fakeCanvas(960, 540, wide), scene, 0);
+  paintKaraFunFull(fakeCanvas(960, 540, wide), scene, 0.5);
   const transforms = wide.ops.filter(op => op.op === 'setTransform').map(op => (op as Extract<Op, { op: 'setTransform' }>).values);
   assert.deepEqual(transforms[0], [1, 0, 0, 1, 0, 0]);
-  assert.deepEqual(transforms[1], [1.125, 0, 0, 1.125, 120, 0]);
+  assert.deepEqual(transforms[1], [1.5, 0, 0, 1.5, 0, -90], 'image layers cover the canvas');
+  assert.deepEqual(transforms[2], [1.125, 0, 0, 1.125, 120, 0], 'backing text is contain-letterboxed');
   // Canvas-wide effects return to device space afterwards.
   assert.deepEqual(transforms[transforms.length - 1], [1, 0, 0, 1, 0, 0]);
 
-  // 4:3 canvas: exact fit, no bars.
+  // 4:3 canvas: cover and contain coincide — exact fit, no bars.
   const exact = new FakeContext();
-  paintKaraFunFull(fakeCanvas(640, 480, exact), scene, 0);
+  paintKaraFunFull(fakeCanvas(640, 480, exact), scene, 0.5);
   const exactTransforms = exact.ops.filter(op => op.op === 'setTransform').map(op => (op as Extract<Op, { op: 'setTransform' }>).values);
   assert.deepEqual(exactTransforms[1], [1, 0, 0, 1, 0, 0]);
+  assert.deepEqual(exactTransforms[2], [1, 0, 0, 1, 0, 0]);
 
-  // Taller-than-4:3 canvas: scene fits by width, content bars top and bottom.
+  // Taller-than-4:3 canvas: image layers cover by height (overflow cropped
+  // sideways), text fits by width (bars top and bottom).
   const tall = new FakeContext();
-  paintKaraFunFull(fakeCanvas(800, 600, tall), scene, 0);
-  const scale = 800 / 640;
+  paintKaraFunFull(fakeCanvas(480, 640, tall), scene, 0.5);
+  const coverScale = 640 / 480;
+  const containScale = 480 / 640;
   const tallTransforms = tall.ops.filter(op => op.op === 'setTransform').map(op => (op as Extract<Op, { op: 'setTransform' }>).values);
-  assert.deepEqual(tallTransforms[1], [scale, 0, 0, scale, 0, (600 - 480 * scale) / 2]);
+  assert.deepEqual(tallTransforms[1], [coverScale, 0, 0, coverScale, (480 - 640 * coverScale) / 2, 0]);
+  assert.deepEqual(tallTransforms[2], [containScale, 0, 0, containScale, 0, (640 - 480 * containScale) / 2]);
 });
 
 test('painter caps the device pixel ratio at 2', () => {
@@ -232,6 +245,20 @@ test('painter slides an entering image one panel width and eases it into place',
   paintKaraFunFull(fakeCanvas(640, 480, context), scene, 1.5, { images: resolveImages });
   const moves = context.ops.filter(op => op.op === 'translate') as Array<Extract<Op, { op: 'translate' }>>;
   assert.ok(moves.some(move => Math.abs(move.x - 640) < 0.001 && Math.abs(move.y - 240) < 0.001));
+});
+
+test('painter slides a vertical push by the visible plane height at 16:9', () => {
+  const scene = sceneXml('',
+    '<effect><id>51</id><enabled>-1</enabled>' +
+    '<anim0>100|ChgBgImg:LibImage=bg.jpg,Effect=MoveTop,TransitionTime=1,TransType=Linear</anim0></effect>');
+  const context = new FakeContext();
+  // 16:9 canvas: the 640×480 plane covers by width, so only 360 units of its
+  // height stay visible. A vertical push slides by the VISIBLE height (360),
+  // not the full 480, so the image lands exactly on the screen edges. Mid-
+  // transition the center sits half a visible-height below home (240 + 180).
+  paintKaraFunFull(fakeCanvas(960, 540, context), scene, 1.5, { images: resolveImages });
+  const moves = context.ops.filter(op => op.op === 'translate') as Array<Extract<Op, { op: 'translate' }>>;
+  assert.ok(moves.some(move => Math.abs(move.x - 320) < 0.001 && Math.abs(move.y - 420) < 0.001));
 });
 
 test('painter draws a backdrop push as two edge-adjacent panels sliding together', () => {
