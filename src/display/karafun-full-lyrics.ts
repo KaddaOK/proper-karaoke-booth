@@ -168,12 +168,14 @@ function paintPageLine(context: CanvasRenderingContext2D, page: KaraFunPage, lin
   context.restore();
 }
 
-function paintCountIn(context: CanvasRenderingContext2D, cue: KaraFunTiming['countIns'][number], progress: number, options: KaraFunFullLyricsOptions, family: string, weight: number, outline: string): void {
+function paintCountIn(context: CanvasRenderingContext2D, cue: KaraFunTiming['countIns'][number], position: number, options: KaraFunFullLyricsOptions, family: string, weight: number, outline: string): void {
   const box = cue.box;
   if (!box || box.width <= 0 || box.height <= 0) return;
   const fill = cue.activeColor || options.activeColor || '#02C5FD';
   const rest = cue.inactiveColor || options.inactiveColor || '#FFFFFF';
   const border = Math.max(1, cue.borderWidth || 2.5);
+  const span = cue.endSeconds - cue.startSeconds;
+  const progress = span > 0 ? Math.max(0, Math.min(1, (position - cue.startSeconds) / span)) : 1;
   context.save();
   context.beginPath();
   roundedRect(context, box.x, box.y, box.width, box.height, BAR_RADIUS);
@@ -187,19 +189,23 @@ function paintCountIn(context: CanvasRenderingContext2D, cue: KaraFunTiming['cou
   context.strokeStyle = outline;
   context.lineWidth = border;
   context.stroke();
-  // Large outlined digit at the fill edge counts completed steps.
-  const steps = Math.max(1, cue.steps || 1);
-  const digit = String(Math.max(1, Math.min(steps, Math.ceil(progress * steps))));
-  const size = box.height * DIGIT_FROM_BOX;
-  context.font = `${weight} ${size}px ${family}`;
-  context.textAlign = 'center'; context.textBaseline = 'middle';
-  context.lineJoin = 'round'; context.lineWidth = size * OUTLINE_EM;
-  const edge = box.x + box.width * progress;
-  const centerY = box.y + box.height / 2;
-  context.strokeStyle = outline;
-  context.strokeText(digit, edge, centerY);
-  context.fillStyle = rest;
-  context.fillText(digit, edge, centerY);
+  // The count attribute is seconds remaining from the end: the digit appears
+  // with that many seconds left and counts down, centered over the bar.
+  const remaining = cue.endSeconds - position;
+  const count = Math.max(0, Math.floor(cue.steps || 0));
+  if (count > 0 && remaining > 0 && remaining <= count) {
+    const digit = String(Math.max(1, Math.min(count, Math.ceil(remaining))));
+    const size = box.height * DIGIT_FROM_BOX;
+    context.font = `${weight} ${size}px ${family}`;
+    context.textAlign = 'center'; context.textBaseline = 'middle';
+    context.lineJoin = 'round'; context.lineWidth = size * OUTLINE_EM;
+    const centerX = box.x + box.width / 2;
+    const centerY = box.y + box.height / 2;
+    context.strokeStyle = outline;
+    context.strokeText(digit, centerX, centerY);
+    context.fillStyle = rest;
+    context.fillText(digit, centerX, centerY);
+  }
   context.restore();
 }
 
@@ -229,7 +235,7 @@ export function paintKaraFunFullLyrics(canvas: HTMLCanvasElement, timing: KaraFu
     for (const line of page.lines) paintPageLine(context, page, line, position, options, activeColor, inactiveColor, outline);
   }
   context.globalAlpha = 1;
-  for (const { cue, progress } of frame.countIns)
-    paintCountIn(context, cue, progress, options, family, weight, outline);
+  for (const { cue } of frame.countIns)
+    paintCountIn(context, cue, position, options, family, weight, outline);
   context.restore();
 }

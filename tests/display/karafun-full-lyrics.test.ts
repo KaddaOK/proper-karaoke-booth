@@ -100,14 +100,23 @@ test('full lyrics slide the lead-in pill to the ink edge and never draw over sin
   assert.equal(after.context.fills.filter(fill => fill.color === '#02C5FD').length, 0);
 });
 
-test('full lyrics count-in fills to the progress edge and shows the step digit', () => {
+test('full lyrics count-in fills linearly over the whole span and counts down centered', () => {
   const { context, element } = canvas();
   paintKaraFunFullLyrics(element, timing(), 10.875, { pixelRatio: 1 });
-  // progress = (10.875 - 1) / (4.9375 * 4) = 0.5; fill covers half the bar.
+  // progress = (10.875 - 1) / (20.75 - 1) = 0.5; fill covers half the bar.
   const bar = context.bars.find(entry => entry.color === '#02C5FD');
   assert.ok(bar);
   assert.ok(Math.abs(bar!.args[2] - 260) < 0.001, `fill width follows progress, got ${bar!.args[2]}`);
-  const digit = context.draws.find(draw => /^\d$/.test(draw.text));
+  // The count is seconds left from the end, so no digit yet at 10.875.
+  assert.equal(context.draws.find(draw => /^\d$/.test(draw.text)), undefined);
+  // 18.0 leaves 2.75s: digit 3, centered over the bar (60 + 520/2).
+  const late = canvas();
+  paintKaraFunFullLyrics(late.element, timing(), 18, { pixelRatio: 1 });
+  const digit = late.context.draws.find(draw => draw.text === '3');
   assert.ok(digit);
-  assert.equal(digit!.text, '2');
+  assert.ok(Math.abs(digit!.x - 320) < 0.001, `digit centered on bar, got x=${digit!.x}`);
+  // 16.5 leaves 4.25s: still no digit (count window is 4s).
+  const early = canvas();
+  paintKaraFunFullLyrics(early.element, timing(), 16.5, { pixelRatio: 1 });
+  assert.equal(early.context.draws.find(draw => /^\d$/.test(draw.text)), undefined);
 });
