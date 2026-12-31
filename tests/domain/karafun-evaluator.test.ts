@@ -64,6 +64,32 @@ test('evaluator reports the image tint track as an RGBA tint whose alpha reveals
   assert.equal(end[0].alpha, 1);
 });
 
+test('evaluator ignores milkdrop layers entirely, including their ChgColFilter grade', () => {
+  // The filter commands on a MilkDrop layer grade the preset visualizer, which
+  // is out of scope; applying them as a scene-wide tint is wrong, so the whole
+  // layer contributes nothing. The event background still draws.
+  const scene = parseKaraFunScene(kit(
+    '<event id="1"><start>00:00:00,000</start><bgcolor>101010</bgcolor></event>',
+    '<color>FFFFFF</color><imagecolor>#FFFFFFFF</imagecolor><alphablending>Opacity</alphablending>' +
+    '<depth>0</depth><mode>AudioOutput</mode><zoomscale>100</zoomscale><aspectratio>1</aspectratio>' +
+    '<filter>#00000000</filter><greyscale>0</greyscale><nbanim>1</nbanim>' +
+    '<anim0>0|ChgMDPreset:Preset=p.milk|ChgColFilter:TargetColor=#00FF0080,FadeTime=2</anim0>'));
+  const items = evaluateKaraFunScene(scene, 1);
+  assert.equal(items.some(item => item.kind === 'filter'), false);
+  assert.equal(items.some(item => item.kind === 'image'), false);
+  assert.ok(items.some(item => item.kind === 'background'));
+});
+
+test('evaluator keeps the ChgColFilter grade on image layers', () => {
+  const scene = parseKaraFunScene(kit('',
+    '<color>FFFFFF</color><imagecolor>#FFFFFFFF</imagecolor><alphablending>Opacity</alphablending>' +
+    '<depth>0</depth><mode>AudioOutput</mode><zoomscale>100</zoomscale><aspectratio>1</aspectratio>' +
+    '<filter>#00000000</filter><greyscale>0</greyscale><nbanim>1</nbanim>' +
+    '<anim0>0|ChgColFilter:TargetColor=#00FF0080,FadeTime=2</anim0>'));
+  const filter = evaluateKaraFunScene(scene, 1).find(item => item.kind === 'filter');
+  assert.ok(filter && filter.kind === 'filter');
+});
+
 test('evaluator keeps syllables live through timing-only tokens that extend the line', () => {
   // "hold" at 0s, timing-only "_" at 4s: the line stays live through 4s even
   // though the 3s minimum alone would end "hold" at 3s.

@@ -556,12 +556,13 @@ export function evaluateKaraFunScene(scene: KaraFunScene, positionSeconds: numbe
   }
   if (background) items.push({ kind: 'background', color: background.bgcolor! });
 
-  // Image layers (including MilkDrop layers, which only contribute their
-  // ChgColFilter grade — the preset visualizer itself is out of scope).
-  // Reduced Motion removes them entirely, together with their grades.
+  // Image layers only. MilkDrop layers are skipped entirely: their ChgColFilter
+  // commands grade the preset visualizer, which is out of scope, so applying
+  // them as a scene-wide tint is wrong. Reduced Motion removes image layers
+  // too, together with their grades.
   if (!reducedMotion) {
     scene.layers.forEach((layer, index) => {
-      if (layer.kind === 'text' || options.hiddenLayers?.has(index)) return;
+      if (layer.kind !== 'image' || options.hiddenLayers?.has(index)) return;
       items.push(...evaluateImageLayer(layer, scene.files, position));
     });
   }
