@@ -57,6 +57,12 @@ export type KaraFunFullRenderOptions = {
   // Resolves a scene image reference (kit manifest label) to a decoded bitmap.
   // References that resolve to null are skipped silently.
   images?: { resolve(reference: string): ImageBitmap | null };
+  // Composite operation for image layers that do not declare additive
+  // blending. The kit markup names only {Opacity, Additive} and never says
+  // what "Opacity" composites against the layers below it, so this is an
+  // experimental knob for comparing candidate composites against reference
+  // captures; plain source-over stays the default.
+  opacityComposite?: 'source-over' | 'overlay' | 'lighter' | 'multiply' | 'screen';
   // Font family used when a text layer names no face (or the face is unavailable).
   fontFamily?: string;
 };
@@ -133,7 +139,7 @@ function drawSyllable(context: CanvasRenderingContext2D, item: Extract<KaraFunDr
   context.restore();
 }
 
-function drawImage(context: CanvasRenderingContext2D, item: Extract<KaraFunDrawItem, { kind: 'image' }>, images: { resolve(reference: string): ImageBitmap | null } | undefined, deviceScale: number): void {
+function drawImage(context: CanvasRenderingContext2D, item: Extract<KaraFunDrawItem, { kind: 'image' }>, images: { resolve(reference: string): ImageBitmap | null } | undefined, deviceScale: number, composite: NonNullable<KaraFunFullRenderOptions['opacityComposite']>): void {
   if (!item.image || !images) return;
   const bitmap = images.resolve(item.image);
   if (!bitmap) return;
@@ -157,7 +163,7 @@ function drawImage(context: CanvasRenderingContext2D, item: Extract<KaraFunDrawI
   if (outgoing) {
     context.save();
     context.globalAlpha = Math.max(0, Math.min(1, item.alpha));
-    if (item.blend === 'additive') context.globalCompositeOperation = 'lighter';
+    context.globalCompositeOperation = item.blend === 'additive' ? 'lighter' : composite;
     context.translate(
       centerX + slideX - Math.sign(slideX) * (outgoing.width + bitmap.width) / 2,
       centerY + slideY - Math.sign(slideY) * (outgoing.height + bitmap.height) / 2,
@@ -182,7 +188,7 @@ function drawImage(context: CanvasRenderingContext2D, item: Extract<KaraFunDrawI
   }
   context.save();
   context.globalAlpha = Math.max(0, Math.min(1, item.alpha));
-  if (item.blend === 'additive') context.globalCompositeOperation = 'lighter';
+  context.globalCompositeOperation = item.blend === 'additive' ? 'lighter' : composite;
   context.translate(centerX + slideX, centerY + slideY);
   if (scale !== 1) context.scale(scale, scale);
   context.drawImage(bitmap, -bitmap.width / 2, -bitmap.height / 2);
@@ -238,7 +244,7 @@ export function paintKaraFunFull(canvas: HTMLCanvasElement, scene: KaraFunScene,
   const images = items
     .filter((item): item is Extract<KaraFunDrawItem, { kind: 'image' }> => item.kind === 'image')
     .sort((a, b) => b.depth - a.depth);
-  for (const item of images) drawImage(context, item, options.images, scale);
+  for (const item of images) drawImage(context, item, options.images, scale, options.opacityComposite ?? 'source-over');
 
   // Backing-vocal text, farthest first as well.
   const syllables = items

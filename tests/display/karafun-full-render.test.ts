@@ -172,6 +172,19 @@ test('painter draws image layers farthest first and honors additive blending', (
   assert.equal(images[0].composite, 'source-over');
 });
 
+test('painter routes non-additive image layers through the configured composite operation', () => {
+  const scene = sceneXml('',
+    '<effect><id>51</id><enabled>-1</enabled>' +
+    '<anim0>0|ChgBgImg:LibImage=bg.jpg,Effect=NoTransition,TransitionTime=0,TransType=Linear</anim0></effect>' +
+    '<effect><id>52</id><enabled>-1</enabled><alphablending>Additive</alphablending>' +
+    '<anim0>0|ChgBgImg:LibImage=near.jpg,Effect=NoTransition,TransitionTime=0,TransType=Linear</anim0></effect>');
+  const context = new FakeContext();
+  paintKaraFunFull(fakeCanvas(640, 480, context), scene, 0.5, { images: resolveImages, opacityComposite: 'overlay' });
+  const images = context.ops.filter(op => op.op === 'image') as Array<Extract<Op, { op: 'image' }>>;
+  assert.equal(images[0].composite, 'overlay');
+  assert.equal(images[1].composite, 'lighter', 'additive layers keep additive blending');
+});
+
 test('painter magnifies a layer by its depth perspective and projects its offset from the scene center', () => {
   const scene = sceneXml('',
     '<effect><id>51</id><enabled>-1</enabled><offsetx>100</offsetx>' +

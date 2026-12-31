@@ -283,6 +283,7 @@ const positionInput = document.getElementById('position') as HTMLInputElement;
 const speedSelect = document.getElementById('speed') as HTMLSelectElement;
 const aspectSelect = document.getElementById('aspect') as HTMLSelectElement;
 const reducedInput = document.getElementById('reduced') as HTMLInputElement;
+const compositeSelect = document.getElementById('composite') as HTMLSelectElement;
 const canvas = document.getElementById('preview') as HTMLCanvasElement;
 const timeReadout = document.getElementById('time') as HTMLSpanElement;
 const frameReadout = document.getElementById('frame') as HTMLSpanElement;
@@ -448,6 +449,7 @@ function tick(now: number): void {
     reducedMotion: reducedInput.checked,
     hiddenLayers,
     images: preset.images,
+    opacityComposite: compositeSelect.value as 'source-over' | 'overlay' | 'lighter' | 'multiply' | 'screen',
   });
   frameReadout.textContent = `frame: ${(performance.now() - started).toFixed(1)} ms`;
   timeReadout.textContent = `${position.toFixed(2)} s / ${preset.duration.toFixed(2)} s`;
