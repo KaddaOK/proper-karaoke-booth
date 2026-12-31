@@ -459,7 +459,7 @@ function tick(now: number): void {
     images: preset.images,
     opacityComposite: compositeSelect.value as 'source-over' | 'overlay' | 'lighter' | 'multiply' | 'screen',
   });
-  if (lyricsOnInput.checked && preset.timing) {
+  if (lyricsOnInput.checked && preset.timing && lyricFontReady) {
     lyricsCanvas.style.width = `${width}px`;
     lyricsCanvas.style.height = `${height}px`;
     paintKaraFunFullLyrics(lyricsCanvas, preset.timing, position, {
@@ -525,7 +525,8 @@ function perfProbe(width: number, height: number, pixelRatio: number, frames: nu
 }
 (globalThis as unknown as { karafunPreviewPerf?: typeof perfProbe }).karafunPreviewPerf = perfProbe;
 
-void ensureKaraFunLyricFont();
+let lyricFontReady = false;
+void ensureKaraFunLyricFont().then(() => { lyricFontReady = true; });
 rebuildSceneSelect();
 applyPreset();
 globalThis.requestAnimationFrame(tick);

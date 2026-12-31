@@ -1,28 +1,18 @@
 // KaraFun-faithful lyric painter for the full-fidelity renderer. The original
 // player draws provider timing with its own layout rules, distinct from the
-// booth lyric canvas: a 640x480 design space anchored at the top edge of the
-// canvas (scale = canvasWidth / 640), the bundled heavy sans face sized from
+// booth lyric canvas: a 640x480 design space scaled to the largest fully
+// containable 4:3 region and centered, the heavy sans face sized from
 // the line box, a per-syllable colorization wipe that only recolors glyph
 // fills, a lead-in pill that stops at the ink edge, and a count-in bar whose
 // centered digit counts down the remaining seconds.
 import type { KaraFunLine, KaraFunPage, KaraFunTiming } from '../domain/karafun-kit-timing';
-import { KARA_FUN_LYRIC_FONT_FAMILY, KARA_FUN_LYRIC_WEIGHT } from './karafun-lyric-font';
+import { KARA_FUN_LYRIC_FONT_FAMILY, KARA_FUN_LYRIC_WEIGHT, karaFunLyricMetrics } from './karafun-lyric-font';
 import { karaFunLyricFrame } from './karafun-lyrics';
 
 const clamp = (value: number) => Math.max(0, Math.min(1, value));
 
-// Measured against the reference capture (960x720, HotToGo): word runs match
-// the bundled face at ~0.77x the authored line-box height.
-const EM_FROM_BOX = 0.773;
 // No vertical stretch: glyph proportions come from the face alone.
 const V_SCALE = 1;
-// Cap tops sit ~0.24 box heights below the authored box top.
-const CAP_TOP_FROM_BOX = 0.238;
-// Black outline around glyphs and the pill, as a fraction of the em; the
-// stroke straddles the fill edge, so half of it is the visible outline.
-const OUTLINE_EM = 0.17;
-// The capture's inter-word gaps run ~1.1x the face's natural space advance.
-const WORD_GAP_FACTOR = 1.12;
 // Lead-in pill: rounded marker riding the wipe boundary.
 const PILL_CORE_WIDTH = 4;
 const PILL_RADIUS = 2;
@@ -42,7 +32,7 @@ type WordLayout = { text: string; x: number; width: number; syllables: SyllableS
 /** Word-aware layout: words centered as a run, extra space between words. */
 function layoutLine(context: CanvasRenderingContext2D, line: KaraFunLine): { words: WordLayout[]; total: number } {
   const words: WordLayout[] = [];
-  const gap = context.measureText(' ').width * WORD_GAP_FACTOR;
+  const gap = context.measureText(' ').width * karaFunLyricMetrics().wordGapFactor;
   let total = 0;
   for (const word of line.words) {
     const text = word.syllables.map(item => item.text).join('');
@@ -77,7 +67,8 @@ function paintPageLine(context: CanvasRenderingContext2D, page: KaraFunPage, lin
   if (!box || box.width <= 0 || box.height <= 0) return;
   const text = line.syllables.map(syllable => syllable.text).join('');
   if (!text.trim()) return;
-  const em = box.height * EM_FROM_BOX;
+  const metrics = karaFunLyricMetrics();
+  const em = box.height * metrics.emFromBox;
   const family = options.fontFamily || `${KARA_FUN_LYRIC_FONT_FAMILY}, sans-serif`;
   const weight = options.fontWeight ?? KARA_FUN_LYRIC_WEIGHT;
   context.font = `${weight} ${em}px ${family}`;
@@ -89,8 +80,8 @@ function paintPageLine(context: CanvasRenderingContext2D, page: KaraFunPage, lin
   context.font = `${weight} ${size}px ${family}`;
   const startX = box.x + box.width / 2 - layout.total * fit / 2;
   const cap = (context.measureText('H').actualBoundingBoxAscent || size * 0.72) * V_SCALE;
-  const baseline = box.y + box.height * CAP_TOP_FROM_BOX + cap;
-  const outlineWidth = size * OUTLINE_EM;
+  const baseline = box.y + box.height * metrics.capTopFromBox + cap;
+  const outlineWidth = size * metrics.outlineEm;
   context.textAlign = 'left'; context.textBaseline = 'alphabetic';
   context.lineJoin = 'round'; context.lineWidth = outlineWidth;
   context.direction = page.rightToLeft ? 'rtl' : 'ltr';
@@ -200,7 +191,7 @@ function paintCountIn(context: CanvasRenderingContext2D, cue: KaraFunTiming['cou
     const size = box.height * DIGIT_FROM_BOX;
     context.font = `${weight} ${size}px ${family}`;
     context.textAlign = 'center'; context.textBaseline = 'middle';
-    context.lineJoin = 'round'; context.lineWidth = size * OUTLINE_EM;
+    context.lineJoin = 'round'; context.lineWidth = size * karaFunLyricMetrics().outlineEm;
     const centerX = box.x + box.width / 2;
     const centerY = box.y + box.height / 2;
     context.strokeStyle = outline;
@@ -221,10 +212,13 @@ export function paintKaraFunFullLyrics(canvas: HTMLCanvasElement, timing: KaraFu
   if (canvas.height !== bitmapHeight) canvas.height = bitmapHeight;
   const context = canvas.getContext('2d'); if (!context) return;
   context.setTransform(1, 0, 0, 1, 0, 0); context.clearRect(0, 0, canvas.width, canvas.height);
-  // The design space is 640x480 anchored at the top edge; horizontal scale
-  // only, so vertical placement follows the authored boxes exactly.
-  const scale = width / 640;
-  context.setTransform(scale * ratio, 0, 0, scale * ratio, 0, 0);
+  // The 640x480 design space scales to the largest fully containable 4:3
+  // region and centers in the canvas, so wide or tall viewports letterbox
+  // instead of cropping or overflowing the authored boxes.
+  const scale = Math.min(width / 640, height / 480);
+  const offsetX = (width - 640 * scale) / 2;
+  const offsetY = (height - 480 * scale) / 2;
+  context.setTransform(scale * ratio, 0, 0, scale * ratio, offsetX * ratio, offsetY * ratio);
   const family = options.fontFamily || `${KARA_FUN_LYRIC_FONT_FAMILY}, sans-serif`;
   const weight = options.fontWeight ?? KARA_FUN_LYRIC_WEIGHT;
   const outline = options.outlineColor || '#000000';

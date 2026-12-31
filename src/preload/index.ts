@@ -408,6 +408,7 @@ contextBridge.exposeInMainWorld('tpv', {
 
 contextBridge.exposeInMainWorld('tpvDisplay', {
   ready: () => ipcRenderer.send('display:ready'),
+  karafunLyricFont: () => ipcRenderer.invoke('karafun-lyric-font:load'),
   onQueuePage: (callback: (direction: -1 | 1) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, direction: -1 | 1) => callback(direction);
     ipcRenderer.on('display:queue-page', listener);

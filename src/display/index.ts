@@ -182,6 +182,9 @@ function syncKitBackdrop(position: number, playing: boolean): void {
     void backdrop.play().catch(() => { /* An optional visual cannot interrupt the audio. */ });
   }
 }
+// Lyric text must not be measured or laid out before the lyric face resolves:
+// the bundled fallback and the fetched player face carry different metrics.
+let lyricFontReady = false;
 function animateNativeLyrics(): void {
   if (!isNative(current) || !lyrics) { nativeAnimation = null; return; }
   const snapshot = nativePlayer.snapshot();
@@ -194,8 +197,9 @@ function animateNativeLyrics(): void {
   // which stays on top with its progressive fill, count-ins and bars.
   // Full mode keeps the player's own bundled lyric face; the booth appearance
   // font stays a booth-renderer customization.
-  if (fullRenderer && current.kind === 'karafun')
-    paintKaraFunFullLyrics(lyrics, timing, position);
+  if (fullRenderer && current.kind === 'karafun') {
+    if (lyricFontReady) paintKaraFunFullLyrics(lyrics, timing, position);
+  }
   else
     paintKaraFunLyrics(lyrics, timing, position, { fontFamily: style?.fontFamily ?? fontFamily,
       ...(style ? { outlineColor: style.outlineColor, preserveAuthoredColors: true } : { preserveAuthoredColors: preserveKaraFunColors }) });
@@ -716,6 +720,6 @@ window.tpvDisplay.subscribe(async (view) => {
     }
   } else output.invalidate(videoOutput(player));
 });
-void ensureKaraFunLyricFont();
+void ensureKaraFunLyricFont().then(() => { lyricFontReady = true; });
 window.tpvDisplay.ready();
 export {};

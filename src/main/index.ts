@@ -197,6 +197,7 @@ import { ProviderCredentialVault, ProviderReauthenticationMarker, readProviderCr
 import { PartyTymeHost } from './partytyme-host';
 import { PartyTymeMediaCache, type PartyTymePrepared } from './partytyme-media';
 import { KaraFunMediaCache, type KaraFunPreparedMedia } from './karafun-media';
+import { loadKaraFunLyricFontBytes } from './karafun-lyric-font';
 import { KaraFunMixer } from './karafun-mixer';
 import { BoothDesktopUpdates } from './desktop-updates';
 
@@ -5772,6 +5773,10 @@ else {
       void (bumper?.setOutputAvailable(true) ?? Promise.resolve()).then(startLaunchBumper).catch(error => { bumperError = String(error); publishBumper(); });
       publishDisplay(); publishBumper(); showAdvance.changed();
     }
+  });
+  ipcMain.handle('karafun-lyric-font:load', async event => {
+    if (!senderIsDisplay(event.sender.id)) throw new Error('unauthorized');
+    return Buffer.from(await loadKaraFunLyricFontBytes(join(app.getPath('userData'), 'karafun-fonts')));
   });
   ipcMain.on('display:bumper-ack', (event, value: unknown) => { if (senderIsDisplay(event.sender.id)) bumperOutput?.acknowledge(value); });
   ipcMain.on('display:applause-result', (event, value: unknown) => { if (senderIsDisplay(event.sender.id)) applauseOutput.acknowledge(value); });

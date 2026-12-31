@@ -49,20 +49,33 @@ class FakeContext {
   stroke() { /* noop */ }
   fillRect(...args: number[]) { this.bars.push({ color: this.fillStyle, args }); }
 }
-function canvas(): { context: FakeContext; element: HTMLCanvasElement } {
+function canvas(size: [number, number] = [960, 720]): { context: FakeContext; element: HTMLCanvasElement } {
   const context = new FakeContext();
-  const element = { width: 960, height: 720, clientWidth: 960, clientHeight: 720, getContext: () => context };
+  const [width, height] = size;
+  const element = { width, height, clientWidth: width, clientHeight: height, getContext: () => context };
   return { context, element: element as unknown as HTMLCanvasElement };
 }
 
-test('full lyrics map the 640x480 design space top-anchored at canvas width scale', () => {
+test('full lyrics map the 640x480 design space contain-fit and centered', () => {
   const { context, element } = canvas();
   paintKaraFunFullLyrics(element, timing(), 21.5, { pixelRatio: 1 });
   assert.deepEqual(context.transforms[0], [1, 0, 0, 1, 0, 0]);
+  // 4:3 canvas fills exactly: scale 1.5, no letterbox offsets.
   assert.deepEqual(context.transforms[1], [1.5, 0, 0, 1.5, 0, 0]);
   assert.equal(context.clears.length, 1);
   // Full mode defaults to the bundled player face, not the system fallback.
   assert.ok(context.font.includes('KaraFun Lyric'), `font defaults to the bundled face, got ${context.font}`);
+});
+
+test('full lyrics contain-fit the design space on wide and tall canvases', () => {
+  const wide = canvas([1920, 1080]);
+  paintKaraFunFullLyrics(wide.element, timing(), 21.5, { pixelRatio: 1 });
+  // Height-limited: scale 2.25, centered horizontally with 240px bars.
+  assert.deepEqual(wide.context.transforms[1], [2.25, 0, 0, 2.25, 240, 0]);
+  const tall = canvas([720, 960]);
+  paintKaraFunFullLyrics(tall.element, timing(), 21.5, { pixelRatio: 1 });
+  // Width-limited: scale 1.125, centered vertically with 210px bars.
+  assert.deepEqual(tall.context.transforms[1], [1.125, 0, 0, 1.125, 0, 210]);
 });
 
 test('full lyrics draw inactive base then active fill clipped at the wipe boundary', () => {
