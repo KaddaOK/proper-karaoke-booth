@@ -9,6 +9,7 @@ type Op =
   | { op: 'setTransform'; values: number[] }
   | { op: 'clear' }
   | { op: 'translate'; x: number; y: number }
+  | { op: 'scale'; x: number; y: number }
   | { op: 'fill'; color: string; alpha: number; composite: string; width: number; height: number }
   | { op: 'fillText'; text: string; x: number; y: number; color: string; alpha: number; font: string }
   | { op: 'strokeText'; text: string; color: string; lineWidth: number }
@@ -47,7 +48,7 @@ class FakeContext {
     this.ops.push({ op: 'fill', color: String(this.fillStyle), alpha: this.globalAlpha, composite: this.globalCompositeOperation, width, height });
   }
   translate(x: number, y: number): void { this.ops.push({ op: 'translate', x, y }); }
-  scale(_x: number, _y: number): void { /* not needed for assertions */ }
+  scale(x: number, y: number): void { this.ops.push({ op: 'scale', x, y }); }
   fillText(text: string, x: number, y: number): void {
     this.ops.push({ op: 'fillText', text, x, y, color: String(this.fillStyle), alpha: this.globalAlpha, font: this.font });
   }
@@ -169,6 +170,20 @@ test('painter draws image layers farthest first and honors additive blending', (
   assert.deepEqual(images.map(image => image.label), ['bg.jpg', 'near.jpg']);
   assert.equal(images[1].composite, 'lighter');
   assert.equal(images[0].composite, 'source-over');
+});
+
+test('painter magnifies a layer by its depth perspective and projects its offset from the scene center', () => {
+  const scene = sceneXml('',
+    '<effect><id>51</id><enabled>-1</enabled><offsetx>100</offsetx>' +
+    '<anim0>0|ChgBgImg:LibImage=bg.jpg,Effect=NoTransition,TransitionTime=0,TransType=Linear|ChgFloatDepth:TargetFloat=-9,TransTime=0,TransType=Linear</anim0></effect>');
+  const context = new FakeContext();
+  paintKaraFunFull(fakeCanvas(640, 480, context), scene, 0.5, { images: resolveImages });
+  // Depth −9 projects to 11/(11−9) = 5.5x, and the layer's 100-unit offset from
+  // the scene center scales with it: the anchor lands at 320 + 100·5.5 = 870.
+  const scales = context.ops.filter(op => op.op === 'scale') as Array<Extract<Op, { op: 'scale' }>>;
+  assert.ok(scales.some(s => Math.abs(s.x - 5.5) < 0.001), 'depth -9 magnifies 5.5x');
+  const moves = context.ops.filter(op => op.op === 'translate') as Array<Extract<Op, { op: 'translate' }>>;
+  assert.ok(moves.some(m => Math.abs(m.x - 870) < 0.001 && Math.abs(m.y - 240) < 0.001), 'offset projected from the scene center');
 });
 
 test('painter accepts the image cache instance directly without losing its receiver', async () => {

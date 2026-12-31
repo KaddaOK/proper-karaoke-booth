@@ -20,14 +20,30 @@ import type { KaraFunScene } from '../domain/karafun-scene';
 // reduced-motion fallback).
 const NEUTRAL_BACKGROUND = '#000000';
 
-// Perspective constant for depth scaling: negative depth is closer (larger),
-// positive depth is farther (smaller). Provisional constant — the value is
-// unverified against the reference player and may need calibration.
-const DEPTH_FOCAL = 2000;
+// Perspective projection for depth: a layer at depth d sits D units nearer
+// (d < 0) or farther (d > 0) than the nominal plane, and the lookAt camera
+// magnifies it by D/(D+d). Calibrated to observed kit behavior: depth −1 makes
+// a layer ~10% larger, −3 larger still. Negative depth = closer = larger.
+const DEPTH_DISTANCE = 11;
 
-// Minimum perspective denominator, so an extreme depth value can never flip or
-// blow up the scale.
-const MIN_DEPTH_FACTOR = DEPTH_FOCAL / 8;
+// Magnification cap, so an extreme depth value can never flip or blow up the
+// scale (the denominator would reach zero or go negative).
+const MAX_DEPTH_SCALE = 8;
+
+function perspectiveScale(depth: number): number {
+  const factor = Math.max(DEPTH_DISTANCE / MAX_DEPTH_SCALE, DEPTH_DISTANCE + depth);
+  return DEPTH_DISTANCE / factor;
+}
+
+// lookAt projection of a scene-space point: magnification is centered on the
+// camera axis (the scene center), so a layer's offset from center scales with
+// its perspective factor, not just its own size.
+function projectPoint(x: number, y: number, perspective: number): { x: number; y: number } {
+  return {
+    x: KARAFUN_SCENE_WIDTH / 2 + (x - KARAFUN_SCENE_WIDTH / 2) * perspective,
+    y: KARAFUN_SCENE_HEIGHT / 2 + (y - KARAFUN_SCENE_HEIGHT / 2) * perspective,
+  };
+}
 
 export type KaraFunFullRenderOptions = {
   width?: number;
@@ -45,11 +61,6 @@ export type KaraFunFullRenderOptions = {
 };
 
 const DEFAULT_FONT_FAMILY = 'Arial, sans-serif';
-
-function perspectiveScale(depth: number): number {
-  const factor = Math.max(MIN_DEPTH_FACTOR, DEPTH_FOCAL + depth);
-  return DEPTH_FOCAL / factor;
-}
 
 // Enter-transition slide for a ChgBgImg effect. The name is the travel
 // direction of the incoming image: MoveLeft enters from the right edge and
@@ -97,11 +108,12 @@ function drawSyllable(context: CanvasRenderingContext2D, item: Extract<KaraFunDr
   context.globalAlpha = Math.max(0, Math.min(1, item.alpha));
   const perspective = perspectiveScale(item.depth);
   const total = scale * perspective;
-  if (total !== 1) {
-    context.translate(x, y);
-    context.scale(total, total);
-    context.translate(-x, -y);
-  }
+  // Magnification is centered on the camera axis, so the glyph anchor moves to
+  // its projected position and the glyph scales around that anchor.
+  const anchor = projectPoint(x, y, perspective);
+  context.translate(anchor.x, anchor.y);
+  if (total !== 1) context.scale(total, total);
+  context.translate(-x, -y);
   context.font = fontString(item.font.face, pointSize, fallbackFamily);
   context.textAlign = 'left';
   context.textBaseline = 'middle';
@@ -125,9 +137,15 @@ function drawImage(context: CanvasRenderingContext2D, item: Extract<KaraFunDrawI
   const bitmap = images.resolve(item.image);
   if (!bitmap) return;
   const [slideX, slideY] = item.enter ? enterOffset(item.enter.effect, item.enter.progress, bitmap.width, bitmap.height) : [0, 0];
-  const centerX = KARAFUN_SCENE_WIDTH / 2 + item.transform.x;
-  const centerY = KARAFUN_SCENE_HEIGHT / 2 + item.transform.y;
-  const scale = item.transform.scale * perspectiveScale(item.depth);
+  const perspective = perspectiveScale(item.depth);
+  const center = projectPoint(
+    KARAFUN_SCENE_WIDTH / 2 + item.transform.x,
+    KARAFUN_SCENE_HEIGHT / 2 + item.transform.y,
+    perspective,
+  );
+  const centerX = center.x;
+  const centerY = center.y;
+  const scale = item.transform.scale * perspective;
   // Mid-push the outgoing image trails the incoming one so their facing edges
   // stay glued: the pair reads as one panorama sliding across the screen. The
   // center offset is half the sum of the two sizes, applied along the slide
