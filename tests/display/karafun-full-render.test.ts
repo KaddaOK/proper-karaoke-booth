@@ -12,7 +12,7 @@ type Op =
   | { op: 'fill'; color: string; alpha: number; composite: string; width: number; height: number }
   | { op: 'fillText'; text: string; x: number; y: number; color: string; alpha: number; font: string }
   | { op: 'strokeText'; text: string; color: string; lineWidth: number }
-  | { op: 'image'; label: string; alpha: number; composite: string };
+  | { op: 'image'; label: string; alpha: number; composite: string; dx: number; dy: number; dw?: number; dh?: number };
 
 class FakeContext {
   readonly ops: Op[] = [];
@@ -54,8 +54,8 @@ class FakeContext {
   strokeText(text: string, _x: number, _y: number): void {
     this.ops.push({ op: 'strokeText', text, color: String(this.strokeStyle), lineWidth: this.lineWidth });
   }
-  drawImage(bitmap: { label?: string }, _dx: number, _dy: number): void {
-    this.ops.push({ op: 'image', label: bitmap.label ?? '', alpha: this.globalAlpha, composite: this.globalCompositeOperation });
+  drawImage(bitmap: { label?: string }, dx: number, dy: number, dw?: number, dh?: number): void {
+    this.ops.push({ op: 'image', label: bitmap.label ?? '', alpha: this.globalAlpha, composite: this.globalCompositeOperation, dx, dy, dw, dh });
   }
 }
 
@@ -228,6 +228,15 @@ test('painter draws a backdrop push as two edge-adjacent panels sliding together
   // Halfway through: the pair has travelled half a panel, edges still glued.
   assert.ok(moves.some(move => Math.abs(move.x - 270) < 0.001 && Math.abs(move.y - 240) < 0.001));
   assert.ok(moves.some(move => Math.abs(move.x - 370) < 0.001 && Math.abs(move.y - 240) < 0.001));
+  // The outgoing panel overlaps one device pixel under the incoming one so the
+  // shared edge cannot antialias against the backdrop into a hairline seam.
+  const outgoing = images.find(image => image.label === 'bg.jpg');
+  const incoming = images.find(image => image.label === 'near.jpg');
+  assert.ok(outgoing && incoming);
+  assert.equal(outgoing.dx, -50);
+  assert.equal(outgoing.dw, 101);
+  assert.equal(outgoing.dh, 50);
+  assert.equal(incoming.dw, undefined);
 });
 
 test('painter skips image references that do not resolve', () => {

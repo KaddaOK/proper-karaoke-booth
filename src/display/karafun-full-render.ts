@@ -120,7 +120,7 @@ function drawSyllable(context: CanvasRenderingContext2D, item: Extract<KaraFunDr
   context.restore();
 }
 
-function drawImage(context: CanvasRenderingContext2D, item: Extract<KaraFunDrawItem, { kind: 'image' }>, images: { resolve(reference: string): ImageBitmap | null } | undefined): void {
+function drawImage(context: CanvasRenderingContext2D, item: Extract<KaraFunDrawItem, { kind: 'image' }>, images: { resolve(reference: string): ImageBitmap | null } | undefined, deviceScale: number): void {
   if (!item.image || !images) return;
   const bitmap = images.resolve(item.image);
   if (!bitmap) return;
@@ -144,7 +144,21 @@ function drawImage(context: CanvasRenderingContext2D, item: Extract<KaraFunDrawI
       centerY + slideY - Math.sign(slideY) * (outgoing.height + bitmap.height) / 2,
     );
     if (scale !== 1) context.scale(scale, scale);
-    context.drawImage(outgoing, -outgoing.width / 2, -outgoing.height / 2);
+    // The pair's shared edge lands on fractional device pixels, so each facing
+    // edge would otherwise antialias against the backdrop and show a hairline
+    // seam travelling across the screen mid-push. Overlap the outgoing panel
+    // one device pixel under the incoming one; the incoming image is drawn
+    // afterwards and covers the sliver.
+    const pad = 1 / Math.max(scale * deviceScale, 1e-6);
+    const sx = Math.sign(slideX);
+    const sy = Math.sign(slideY);
+    context.drawImage(
+      outgoing,
+      -outgoing.width / 2 - (sx > 0 ? 0 : pad),
+      -outgoing.height / 2 - (sy > 0 ? 0 : pad),
+      outgoing.width + (sx !== 0 ? pad : 0),
+      outgoing.height + (sy !== 0 ? pad : 0),
+    );
     context.restore();
   }
   context.save();
@@ -205,7 +219,7 @@ export function paintKaraFunFull(canvas: HTMLCanvasElement, scene: KaraFunScene,
   const images = items
     .filter((item): item is Extract<KaraFunDrawItem, { kind: 'image' }> => item.kind === 'image')
     .sort((a, b) => b.depth - a.depth);
-  for (const item of images) drawImage(context, item, options.images);
+  for (const item of images) drawImage(context, item, options.images, scale);
 
   // Backing-vocal text, farthest first as well.
   const syllables = items
