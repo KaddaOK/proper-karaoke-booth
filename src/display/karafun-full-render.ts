@@ -1,5 +1,6 @@
 import {
   evaluateKaraFunScene,
+  karaFunTextScale,
   KARAFUN_SCENE_WIDTH,
   KARAFUN_SCENE_HEIGHT,
   type KaraFunDrawItem,
@@ -40,6 +41,8 @@ function perspectiveScale(depth: number): number {
   const factor = Math.max(DEPTH_DISTANCE / MAX_DEPTH_SCALE, DEPTH_DISTANCE + depth);
   return DEPTH_DISTANCE / factor;
 }
+
+
 
 // lookAt projection of a scene-space point: magnification is centered on the
 // camera axis (the scene center), so a layer's offset from center scales with
@@ -123,7 +126,7 @@ function drawSyllable(context: CanvasRenderingContext2D, item: Extract<KaraFunDr
   context.save();
   context.globalAlpha = Math.max(0, Math.min(1, item.alpha));
   const perspective = perspectiveScale(item.depth);
-  const total = scale * perspective;
+  const total = scale * perspective * karaFunTextScale(item.layerDepth);
   // Magnification is centered on the camera axis, so the glyph anchor moves to
   // its projected position and the glyph scales around that anchor.
   const anchor = projectPoint(x, y, perspective);

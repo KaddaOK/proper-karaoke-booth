@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseKaraFunScene } from '../../src/domain/karafun-scene';
-import { evaluateKaraFunScene, type KaraFunDrawItem } from '../../src/domain/karafun-evaluator';
+import { evaluateKaraFunScene, karaFunTextScale, type KaraFunDrawItem } from '../../src/domain/karafun-evaluator';
 
 const kit = (karaokeInside: string, effectFields: string) =>
   `<root><karaoke version="1.0" producer="Recisio" duration="100">${karaokeInside}</karaoke>` +
@@ -222,10 +222,12 @@ test('evaluator lays out split syllables flush inside a word and gaps between wo
   const at = syllables(evaluateKaraFunScene(scene, 2.5));
   assert.deepEqual(at.map(item => item.text), ['se', 'ven', 'six']);
   const [se, ven, six] = at.map(item => item.transform.x);
-  // Font 20 → average char width 11 and a 6-unit word gap: "ven" sits flush
-  // after "se" (two chars), while "six" earns the between-word gap.
-  assert.equal(ven - se, 2 * 11);
-  assert.equal(six - ven, 3 * 11 + 6);
+  // Font 20 → average char width 11 and a 6-unit word gap, scaled by the
+  // backing-text camera law (offsetz 0 → the magnification itself): "ven"
+  // sits flush after "se" (two chars), while "six" earns the between-word gap.
+  const scale = karaFunTextScale(0);
+  assert.ok(Math.abs(ven - se - 2 * 11 * scale) < 1e-9);
+  assert.ok(Math.abs(six - ven - (3 * 11 + 6) * scale) < 1e-9);
 });
 
 test('evaluator drives PlainBottomToTop from the recovered 100 Hz frame index', () => {
@@ -245,12 +247,15 @@ test('evaluator drives PlainBottomToTop from the recovered 100 Hz frame index', 
   assert.ok(Math.abs((y0 - y1) - (100 / 30) * 4.756828) < 0.01, 'at 100 frames per second');
 });
 
-test('evaluator keeps the text layer offsetz out of the camera projection', () => {
+test('evaluator carries the text layer offsetz separately from trajectory depth', () => {
   const scene = textKit('',
     '<sync0>0</sync0><font>F.ttf*20</font><offsetz>30</offsetz><textcount>1</textcount><text0>five</text0>');
-  // offsetz stacks layers; it is not a camera distance, so it must not shrink
-  // glyphs through the depth projection.
-  assert.equal(syllables(evaluateKaraFunScene(scene, 1))[0].depth, 0);
+  // With a Still trajectory and no seltexteffect there is no trajectory/effect
+  // depth; the layer's offsetz rides on its own field so the painter can scale
+  // glyphs through the backing-text camera law without moving the anchor.
+  const item = syllables(evaluateKaraFunScene(scene, 1))[0];
+  assert.equal(item.depth, 0);
+  assert.equal(item.layerDepth, 30);
 });
 
 test('evaluator is pure and never throws on an empty scene or odd positions', () => {

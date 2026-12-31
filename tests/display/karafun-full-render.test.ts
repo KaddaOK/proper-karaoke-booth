@@ -330,6 +330,18 @@ test('painter draws syllables with their face, fill and outline', () => {
   assert.equal(fills[0].font, '28px "F.ttf", Arial, sans-serif');
 });
 
+test('painter scales backing-text glyphs by the backing-text camera law', () => {
+  const scene = sceneXml('',
+    '<effect><id>1</id><enabled>-1</enabled>' +
+    '<sync0>5</sync0><font>F.ttf*28</font><offsetz>30</offsetz><textcount>1</textcount><text0>hi</text0></effect>');
+  const context = new FakeContext();
+  paintKaraFunFull(fakeCanvas(640, 480, context), scene, 1, { images: resolveImages });
+  // offsetz 30 pulls the 2.4x text magnification back through the depth
+  // projection: 2.4 · 28/(28+30) = 1.1586.
+  const scales = context.ops.filter(op => op.op === 'scale') as Array<Extract<Op, { op: 'scale' }>>;
+  assert.ok(scales.some(s => Math.abs(s.x - (2.4 * 28) / 58) < 0.001), 'offsetz 30 scales 1.1586x');
+});
+
 // ── Reduced motion ────────────────────────────────────────────────────────────
 
 test('painter under reduced motion drops images, flashes and grades', () => {

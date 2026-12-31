@@ -118,6 +118,10 @@ export type KaraFunDrawItem =
     text: string;
     timingOnly: boolean;
     depth: number;
+    // The layer's <offsetz>, kept apart from `depth`: trajectory and effect
+    // depth move and zoom the glyph, while offsetz scales it through the
+    // backing-text camera law (see the painter).
+    layerDepth: number;
     alpha: number;
     fill: string;
     outline: string;
@@ -394,19 +398,38 @@ function lineEnds(syllables: KaraFunTimedSyllable[]): Map<number, number> {
   return ends;
 }
 
+// Backing-text camera law: the glyph raster is magnified by a fixed factor and
+// pulled back by the layer's offsetZ through a depth projection with its own
+// distance. Calibrated against the two reference kits: BlackHoleSun (offsetz 0,
+// Capture_it.ttf*28) renders about 2.4x the authored cap height at the
+// capture's scene scale, while HotToGo (offsetz 30, Station_232.ttf*40)
+// renders about 1.16x — one magnification plus one depth distance reproduces
+// both. The same factor scales the horizontal layout so slots match the drawn
+// ink; word positions on screen otherwise stay on the trajectory/effect
+// projection.
+const TEXT_MAGNIFICATION = 2.4;
+const TEXT_DEPTH_DISTANCE = 28;
+
+export function karaFunTextScale(layerDepth: number): number {
+  const factor = Math.max(TEXT_DEPTH_DISTANCE / 10, TEXT_DEPTH_DISTANCE + layerDepth);
+  return TEXT_MAGNIFICATION * TEXT_DEPTH_DISTANCE / factor;
+}
+
 // Horizontal layout for one line: syllables are positioned as if the whole
 // line were on screen (fixed slots, stable as syllables appear). Widths are
-// approximated from character counts against the font point size; the
-// renderer may refine with real font metrics. A gap is inserted between words
-// only: syllables that split one word ("se/ven") sit flush against each other
-// so the word reads as a single word even though its halves activate at
-// different times. Returns each syllable's x offset from the line's left edge
-// and the line's total width.
+// approximated from character counts against the font point size, scaled by
+// the backing-text camera law so slots match the drawn ink; the renderer may
+// refine with real font metrics. A gap is inserted between words only:
+// syllables that split one word ("se/ven") sit flush against each other so
+// the word reads as a single word even though its halves activate at different
+// times. Returns each syllable's x offset from the line's left edge and the
+// line's total width.
 function lineLayout(layer: KaraFunSceneTextLayer, syllables: KaraFunTimedSyllable[], lineIndex: number): { offsets: Map<number, number>; width: number } {
   const offsets = new Map<number, number>();
   const pointSize = layer.font.pointSize > 0 ? layer.font.pointSize : 16;
-  const averageCharWidth = pointSize * 0.55;
-  const wordGap = pointSize * 0.3;
+  const textScale = karaFunTextScale(layer.offsetZ);
+  const averageCharWidth = pointSize * 0.55 * textScale;
+  const wordGap = pointSize * 0.3 * textScale;
   let cursor = 0;
   let slot = 0;
   let drawn = 0;
@@ -482,11 +505,11 @@ function evaluateTextLayer(layer: KaraFunSceneTextLayer, position: number, reduc
         kind: 'syllable',
         text: syllable.text,
         timingOnly: false,
-        // Only trajectory/effect depth reaches the camera projection. The
-        // layer's offsetZ is a stacking hint, not a camera distance: the
-        // reference renders offsetz=30 text at its authored size, so feeding
-        // it through the projection shrank the glyphs to a quarter scale.
+        // Trajectory/effect depth reaches the position projection; the
+        // layer's offsetZ rides separately and scales the glyphs through the
+        // backing-text camera law instead.
         depth: tz + ez,
+        layerDepth: layer.offsetZ,
         alpha,
         fill: activeColor,
         outline: frameColor,
