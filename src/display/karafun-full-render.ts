@@ -72,9 +72,11 @@ const DEFAULT_FONT_FAMILY = 'Arial, sans-serif';
 // Enter-transition slide for a ChgBgImg effect. The name is the travel
 // direction of the incoming image: MoveLeft enters from the right edge and
 // travels left. The outgoing image travels the same way one panel width ahead,
-// so the pair reads as a single panorama sliding across the screen; the slide
-// distance is the panel's own size, not the scene plane's, because backdrop
-// images are drawn at native size and can be wider than the 640×480 plane.
+// so the pair reads as a single panorama sliding across the screen. Every image
+// layer's texture is stretched across the 640×480 scene plane, so the panel is
+// always one plane wide: backdrop bitmaps narrower than the plane (flash masks)
+// must fill the screen without showing their edges, and wider ones (panorama
+// halves) must not appear zoomed in.
 const ENTER_SLIDES: Record<string, [number, number]> = {
   moveleft: [1, 0],
   moveright: [-1, 0],
@@ -178,7 +180,13 @@ function drawImage(context: CanvasRenderingContext2D, item: Extract<KaraFunDrawI
   const tintRgb = item.tint.slice(1, 7).toLowerCase();
   const sourceOf = (source: ImageBitmap): CanvasImageSource =>
     tintRgb === 'ffffff' ? source : tintedSurface(source, tintRgb);
-  const [slideX, slideY] = item.enter ? enterOffset(item.enter.effect, item.enter.progress, bitmap.width, bitmap.height) : [0, 0];
+  // Textures are stretched across the scene plane, so slide and adjacency
+  // geometry use the plane's dimensions rather than the bitmap's pixels.
+  const drawWidth = KARAFUN_SCENE_WIDTH;
+  const drawHeight = KARAFUN_SCENE_HEIGHT;
+  const [slideX, slideY] = item.enter
+    ? enterOffset(item.enter.effect, item.enter.progress, drawWidth, drawHeight)
+    : [0, 0];
   const perspective = perspectiveScale(item.depth);
   const center = projectPoint(
     KARAFUN_SCENE_WIDTH / 2 + item.transform.x,
@@ -200,8 +208,8 @@ function drawImage(context: CanvasRenderingContext2D, item: Extract<KaraFunDrawI
     context.globalAlpha = Math.max(0, Math.min(1, item.alpha));
     context.globalCompositeOperation = item.blend === 'additive' ? 'lighter' : composite;
     context.translate(
-      centerX + slideX - Math.sign(slideX) * (outgoing.width + bitmap.width) / 2,
-      centerY + slideY - Math.sign(slideY) * (outgoing.height + bitmap.height) / 2,
+      centerX + slideX - Math.sign(slideX) * drawWidth,
+      centerY + slideY - Math.sign(slideY) * drawHeight,
     );
     if (scale !== 1) context.scale(scale, scale);
     // The pair's shared edge lands on fractional device pixels, so each facing
@@ -214,10 +222,10 @@ function drawImage(context: CanvasRenderingContext2D, item: Extract<KaraFunDrawI
     const sy = Math.sign(slideY);
     context.drawImage(
       sourceOf(outgoing),
-      -outgoing.width / 2 - (sx > 0 ? 0 : pad),
-      -outgoing.height / 2 - (sy > 0 ? 0 : pad),
-      outgoing.width + (sx !== 0 ? pad : 0),
-      outgoing.height + (sy !== 0 ? pad : 0),
+      -drawWidth / 2 - (sx > 0 ? 0 : pad),
+      -drawHeight / 2 - (sy > 0 ? 0 : pad),
+      drawWidth + (sx !== 0 ? pad : 0),
+      drawHeight + (sy !== 0 ? pad : 0),
     );
     context.restore();
   }
@@ -226,7 +234,7 @@ function drawImage(context: CanvasRenderingContext2D, item: Extract<KaraFunDrawI
   context.globalCompositeOperation = item.blend === 'additive' ? 'lighter' : composite;
   context.translate(centerX + slideX, centerY + slideY);
   if (scale !== 1) context.scale(scale, scale);
-  context.drawImage(sourceOf(bitmap), -bitmap.width / 2, -bitmap.height / 2);
+  context.drawImage(sourceOf(bitmap), -drawWidth / 2, -drawHeight / 2, drawWidth, drawHeight);
   context.restore();
 }
 

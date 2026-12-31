@@ -404,7 +404,7 @@ async function openKit(file: File): Promise<void> {
 const ASPECTS: Record<string, [number, number]> = {
   '16:9': [960, 540],
   '16:10': [960, 600],
-  '4:3': [800, 600],
+  '4:3': [960, 720],
 };
 
 let position = 0;
