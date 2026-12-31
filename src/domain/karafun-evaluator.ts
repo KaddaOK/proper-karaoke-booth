@@ -100,6 +100,10 @@ export type KaraFunDrawItem =
     image: string | null;
     depth: number;
     alpha: number;
+    // Per-layer RGBA tint as `#RRGGBBAA` (ChgColImageColor): the painter
+    // multiplies the texture's RGB by the tint's RGB and scales the draw alpha
+    // by the tint's alpha, so an alpha fade reveals the image while tinting it.
+    tint: string;
     blend: 'opacity' | 'additive';
     transform: KaraFunDrawTransform;
     // Entry animation for the current image swap: the engine's enter effect
@@ -521,6 +525,7 @@ function evaluateImageLayer(layer: KaraFunSceneImageLayer, files: KaraFunSceneFi
     image,
     depth,
     alpha: parseColor(imageColor)[3] / 255,
+    tint: imageColor,
     blend: layer.alphaBlending.toLowerCase() === 'additive' ? 'additive' : 'opacity',
     transform: { x: offsetX, y: offsetY, scale: layer.zoomScale / 100 },
     enter,

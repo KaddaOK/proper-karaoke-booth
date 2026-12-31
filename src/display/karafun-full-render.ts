@@ -139,10 +139,45 @@ function drawSyllable(context: CanvasRenderingContext2D, item: Extract<KaraFunDr
   context.restore();
 }
 
+// The kit tints image layers with a per-layer RGBA color (ChgColImageColor):
+// the texture's RGB is multiplied component-wise by the tint's RGB while the
+// tint's alpha scales the draw alpha, so a tint fading 00 → FF reveals the
+// image in its tinted form. Canvas 2D has no per-draw texture multiply, so the
+// tint is baked into a scratch surface in three passes: draw the bitmap,
+// multiply-fill the tint's RGB over it (exact for opaque textures; semi-
+// transparent texels pick up a faint tint wash proportional to Ta·(1−Ta),
+// invisible in practice), then destination-in against the bitmap again to
+// restore the texture's own alpha channel. One scratch surface per bitmap,
+// rebuilt only when the tint's RGB changes.
+const tintScratch = new WeakMap<ImageBitmap, { key: string; surface: CanvasImageSource }>();
+
+function tintedSurface(bitmap: ImageBitmap, rgb: string): CanvasImageSource {
+  const cached = tintScratch.get(bitmap);
+  if (cached && cached.key === rgb) return cached.surface;
+  const surface = typeof OffscreenCanvas === 'function'
+    ? new OffscreenCanvas(bitmap.width, bitmap.height)
+    : typeof document !== 'undefined'
+      ? Object.assign(document.createElement('canvas'), { width: bitmap.width, height: bitmap.height })
+      : null;
+  const context = surface ? surface.getContext('2d') : null;
+  if (!surface || !context) return bitmap;
+  context.drawImage(bitmap, 0, 0);
+  context.globalCompositeOperation = 'multiply';
+  context.fillStyle = `#${rgb}`;
+  context.fillRect(0, 0, bitmap.width, bitmap.height);
+  context.globalCompositeOperation = 'destination-in';
+  context.drawImage(bitmap, 0, 0);
+  tintScratch.set(bitmap, { key: rgb, surface });
+  return surface;
+}
+
 function drawImage(context: CanvasRenderingContext2D, item: Extract<KaraFunDrawItem, { kind: 'image' }>, images: { resolve(reference: string): ImageBitmap | null } | undefined, deviceScale: number, composite: NonNullable<KaraFunFullRenderOptions['opacityComposite']>): void {
   if (!item.image || !images) return;
   const bitmap = images.resolve(item.image);
   if (!bitmap) return;
+  const tintRgb = item.tint.slice(1, 7).toLowerCase();
+  const sourceOf = (source: ImageBitmap): CanvasImageSource =>
+    tintRgb === 'ffffff' ? source : tintedSurface(source, tintRgb);
   const [slideX, slideY] = item.enter ? enterOffset(item.enter.effect, item.enter.progress, bitmap.width, bitmap.height) : [0, 0];
   const perspective = perspectiveScale(item.depth);
   const center = projectPoint(
@@ -178,7 +213,7 @@ function drawImage(context: CanvasRenderingContext2D, item: Extract<KaraFunDrawI
     const sx = Math.sign(slideX);
     const sy = Math.sign(slideY);
     context.drawImage(
-      outgoing,
+      sourceOf(outgoing),
       -outgoing.width / 2 - (sx > 0 ? 0 : pad),
       -outgoing.height / 2 - (sy > 0 ? 0 : pad),
       outgoing.width + (sx !== 0 ? pad : 0),
@@ -191,7 +226,7 @@ function drawImage(context: CanvasRenderingContext2D, item: Extract<KaraFunDrawI
   context.globalCompositeOperation = item.blend === 'additive' ? 'lighter' : composite;
   context.translate(centerX + slideX, centerY + slideY);
   if (scale !== 1) context.scale(scale, scale);
-  context.drawImage(bitmap, -bitmap.width / 2, -bitmap.height / 2);
+  context.drawImage(sourceOf(bitmap), -bitmap.width / 2, -bitmap.height / 2);
   context.restore();
 }
 

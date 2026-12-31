@@ -45,6 +45,25 @@ test('evaluator gives a single-syllable line the minimum lifetime before resolvi
   assert.equal(syllables(evaluateKaraFunScene(scene, 5.1)).length, 0); // 2s + 3s minimum
 });
 
+test('evaluator reports the image tint track as an RGBA tint whose alpha reveals the layer', () => {
+  const scene = parseKaraFunScene(kit('',
+    '<color>FFFFFF</color><imagecolor>#EEAEBE00</imagecolor><alphablending>Opacity</alphablending>' +
+    '<depth>0</depth><mode>AudioOutput</mode><zoomscale>100</zoomscale><aspectratio>1</aspectratio>' +
+    '<filter>#00000000</filter><greyscale>0</greyscale><nbanim>1</nbanim>' +
+    '<anim0>0|ChgBgImg:LibImage=bg.jpg,Effect=NoTransition,TransitionTime=0,TransType=Linear' +
+    '|ChgColImageColor:TargetColor=#EEAEBEFF,FadeTime=2</anim0>'));
+  const images = (items: KaraFunDrawItem[]) => items.filter(item => item.kind === 'image');
+  const start = images(evaluateKaraFunScene(scene, 0));
+  assert.equal(start[0].tint, '#eeaebe00');
+  assert.equal(start[0].alpha, 0);
+  const mid = images(evaluateKaraFunScene(scene, 1));
+  assert.equal(mid[0].tint, '#eeaebe80');
+  assert.ok(Math.abs(mid[0].alpha - 128 / 255) < 1e-9);
+  const end = images(evaluateKaraFunScene(scene, 2));
+  assert.equal(end[0].tint, '#eeaebeff');
+  assert.equal(end[0].alpha, 1);
+});
+
 test('evaluator keeps syllables live through timing-only tokens that extend the line', () => {
   // "hold" at 0s, timing-only "_" at 4s: the line stays live through 4s even
   // though the 3s minimum alone would end "hold" at 3s.

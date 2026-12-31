@@ -364,3 +364,54 @@ test('scene image cache discards loads that settle after a generation change', a
     globalThis.createImageBitmap = originalCreate;
   }
 });
+
+test('painter bakes the image tint into a scratch surface and scales draw alpha by it', () => {
+  const scene = sceneXml('',
+    '<effect><id>51</id><enabled>-1</enabled><imagecolor>#EEAEBE00</imagecolor>' +
+    '<anim0>0|ChgBgImg:LibImage=bg.jpg,Effect=NoTransition,TransitionTime=0,TransType=Linear' +
+    '|ChgColImageColor:TargetColor=#EEAEBEFF,FadeTime=2</anim0></effect>');
+  const scratchOps: Op[][] = [];
+  class FakeOffscreenCanvas {
+    readonly width: number;
+    readonly height: number;
+    readonly ctx = new FakeContext();
+    constructor(width: number, height: number) {
+      this.width = width;
+      this.height = height;
+      scratchOps.push(this.ctx.ops);
+    }
+    getContext(kind: string): unknown { return kind === '2d' ? this.ctx : null; }
+  }
+  (globalThis as Record<string, unknown>).OffscreenCanvas = FakeOffscreenCanvas;
+  try {
+    const context = new FakeContext();
+    paintKaraFunFull(fakeCanvas(640, 480, context), scene, 1, { images: resolveImages });
+    // Scratch surface: bitmap, opaque RGB multiply pass, then destination-in
+    // against the source bitmap to restore its alpha channel.
+    assert.equal(scratchOps.length, 1);
+    const [tintDraw, tintFill, tintMask] = scratchOps[0] as Array<Extract<Op, { op: 'fill' | 'image' }>>;
+    assert.equal(tintDraw.op, 'image');
+    assert.equal(tintDraw.label, 'bg.jpg');
+    assert.equal(tintDraw.composite, 'source-over');
+    assert.equal(tintFill.op, 'fill');
+    assert.equal(tintFill.color, '#eeaebe');
+    assert.equal(tintFill.composite, 'multiply');
+    assert.equal(tintFill.width, 100);
+    assert.equal(tintFill.height, 50);
+    assert.equal(tintMask.op, 'image');
+    assert.equal(tintMask.label, 'bg.jpg');
+    assert.equal(tintMask.composite, 'destination-in');
+    // The main canvas draws the tinted surface (unlabelled), with the tint's
+    // alpha as the draw alpha and the layer's composite mode.
+    const drawn = context.ops.filter(op => op.op === 'image') as Array<Extract<Op, { op: 'image' }>>;
+    assert.equal(drawn.length, 1);
+    assert.equal(drawn[0].label, '');
+    assert.equal(drawn[0].composite, 'source-over');
+    assert.ok(Math.abs(drawn[0].alpha - 128 / 255) < 1e-9);
+    // The same tint again reuses the scratch surface instead of rebuilding it.
+    paintKaraFunFull(fakeCanvas(640, 480, new FakeContext()), scene, 1, { images: resolveImages });
+    assert.equal(scratchOps.length, 1);
+  } finally {
+    delete (globalThis as Record<string, unknown>).OffscreenCanvas;
+  }
+});
