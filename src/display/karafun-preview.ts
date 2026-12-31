@@ -14,6 +14,7 @@ import {
 import { KaraFunKitError, parseKaraFunKit, type KaraFunKit } from '../domain/karafun-kit';
 import type { KaraFunTiming } from '../domain/karafun-kit-timing';
 import { paintKaraFunFullLyrics } from './karafun-full-lyrics';
+import { ensureKaraFunLyricFont } from './karafun-lyric-font';
 import { karaFunLayerEntries } from '../domain/karafun-evaluator';
 import { parseKaraFunScene } from '../domain/karafun-scene';
 import type {
@@ -486,8 +487,8 @@ positionInput.addEventListener('input', () => { position = Number(positionInput.
 speedSelect.addEventListener('change', () => { /* read every frame */ });
 aspectSelect.addEventListener('change', () => { /* read every frame */ });
 reducedInput.addEventListener('change', () => { /* read every frame */ });
-// The player's lyric face is not bundled with the app; the harness registers a
-// locally chosen file (e.g. the Okine Sans downloads) under a private family.
+// The bundled player face (OldSans Black) is the default; the picker swaps in
+// a locally chosen candidate file under a private family for comparison.
 lyricFontInput.addEventListener('change', () => {
   const file = lyricFontInput.files?.[0];
   if (!file) return;
@@ -524,6 +525,7 @@ function perfProbe(width: number, height: number, pixelRatio: number, frames: nu
 }
 (globalThis as unknown as { karafunPreviewPerf?: typeof perfProbe }).karafunPreviewPerf = perfProbe;
 
+void ensureKaraFunLyricFont();
 rebuildSceneSelect();
 applyPreset();
 globalThis.requestAnimationFrame(tick);

@@ -61,6 +61,8 @@ test('full lyrics map the 640x480 design space top-anchored at canvas width scal
   assert.deepEqual(context.transforms[0], [1, 0, 0, 1, 0, 0]);
   assert.deepEqual(context.transforms[1], [1.5, 0, 0, 1.5, 0, 0]);
   assert.equal(context.clears.length, 1);
+  // Full mode defaults to the bundled player face, not the system fallback.
+  assert.ok(context.font.includes('KaraFun Lyric'), `font defaults to the bundled face, got ${context.font}`);
 });
 
 test('full lyrics draw inactive base then active fill clipped at the wipe boundary', () => {
@@ -80,8 +82,8 @@ test('full lyrics space words wider than the natural space advance', () => {
   paintKaraFunFullLyrics(element, timing(), 21.0, { pixelRatio: 1 });
   const first = context.draws.find(draw => draw.text === 'could')!;
   const second = context.draws.find(draw => draw.text === 'be' && draw.color === '#FFFFFF')!;
-  // Stub space advance is 10px at em scale; the player multiplies it by 1.4.
-  assert.ok(second.x - first.x >= 5 * 10 + 10 * 1.4 - 0.001);
+  // Stub space advance is 10px at em scale; the capture runs ~1.12x that gap.
+  assert.ok(second.x - first.x >= 5 * 10 + 10 * 1.12 - 0.001);
 });
 
 test('full lyrics slide the lead-in pill to the ink edge and never draw over singing words', () => {

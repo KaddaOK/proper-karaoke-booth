@@ -10,6 +10,7 @@ import { mediaFailure, playFailure, type MediaFailure } from './media-error';
 import { KaraFunPlayer, type KaraFunPlayerEvent, type KaraFunStemSource } from './karafun-player';
 import { paintKaraFunLyrics } from './karafun-lyrics';
 import { paintKaraFunFullLyrics } from './karafun-full-lyrics';
+import { ensureKaraFunLyricFont } from './karafun-lyric-font';
 import { paintKaraFunFull, KaraFunSceneImages, primeKaraFunSceneImages, loadKaraFunSceneFonts } from './karafun-full-render';
 import type { KaraFunTiming } from '../domain/karafun-kit-timing';
 import type { KaraFunScene } from '../domain/karafun-scene';
@@ -191,8 +192,10 @@ function animateNativeLyrics(): void {
   const style = kit && 'tpvkitStyle' in timing ? timing.tpvkitStyle : undefined;
   // In full-fidelity mode the scene canvas paints underneath the lyric canvas,
   // which stays on top with its progressive fill, count-ins and bars.
+  // Full mode keeps the player's own bundled lyric face; the booth appearance
+  // font stays a booth-renderer customization.
   if (fullRenderer && current.kind === 'karafun')
-    paintKaraFunFullLyrics(lyrics, timing, position, { fontFamily });
+    paintKaraFunFullLyrics(lyrics, timing, position);
   else
     paintKaraFunLyrics(lyrics, timing, position, { fontFamily: style?.fontFamily ?? fontFamily,
       ...(style ? { outlineColor: style.outlineColor, preserveAuthoredColors: true } : { preserveAuthoredColors: preserveKaraFunColors }) });
@@ -713,5 +716,6 @@ window.tpvDisplay.subscribe(async (view) => {
     }
   } else output.invalidate(videoOutput(player));
 });
+void ensureKaraFunLyricFont();
 window.tpvDisplay.ready();
 export {};
