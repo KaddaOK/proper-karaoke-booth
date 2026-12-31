@@ -19,6 +19,10 @@
     button { cursor: pointer; min-width: 72px; }
     #position { flex: 1 1 240px; min-width: 180px; }
     #stage { display: flex; justify-content: center; }
+    #stack { position: relative; }
+    #stack canvas { position: absolute; inset: 0; }
+    #stack #preview { position: static; }
+    #lyrics { pointer-events: none; border: none; background: transparent; }
     canvas { background: #000; border: 1px solid #3a3f47; border-radius: 4px; max-width: 100%; height: auto; }
     .status { display: flex; gap: 16px; flex-wrap: wrap; color: #9aa0a6; font-variant-numeric: tabular-nums; }
     #error { color: #f28b82; white-space: pre-wrap; }
@@ -65,8 +69,12 @@
       </select>
     </label>
     <label><input type="checkbox" id="reduced"> Reduced motion</label>
+    <label><input type="checkbox" id="lyricson" checked> Lyrics overlay</label>
+    <label>Lyric font
+      <input type="file" id="lyricfont" accept=".ttf,.otf,.woff,.woff2">
+    </label>
   </div>
-  <div id="stage"><canvas id="preview"></canvas></div>
+  <div id="stage"><div id="stack"><canvas id="preview"></canvas><canvas id="lyrics"></canvas></div></div>
   <div class="status">
     <span id="time">0.00 s / 16.00 s</span>
     <span id="frame">frame: –</span>

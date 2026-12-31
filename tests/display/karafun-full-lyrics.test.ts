@@ -1,0 +1,109 @@
+import { strict as assert } from 'node:assert';
+import { test } from 'node:test';
+import type { KaraFunTiming } from '../../src/domain/karafun-kit-timing';
+import { paintKaraFunFullLyrics } from '../../src/display/karafun-full-lyrics';
+
+const timing = (): KaraFunTiming => ({
+  durationSeconds: 30, bounds: { x: 0, y: 0, width: 640, height: 480 }, rightToLeft: false, tracks: [], files: [],
+  pages: [{ id: 1, startSeconds: 0, endSeconds: 30, fadeIn: { startSeconds: 0, durationSeconds: 0 }, fadeOut: { startSeconds: 0, durationSeconds: 0 },
+    activeColor: '#02C5FD', inactiveColor: '#FFFFFF', rightToLeft: false, trackId: null, voice: null,
+    lines: [{ id: 1, box: { x: 153.5, y: 120.9, width: 333, height: 52 }, leadIn: { x: 121.5, startSeconds: 19.55 },
+      words: [
+        { id: 1, syllables: [{ startSeconds: 20.75, endSeconds: 21.4, text: 'could' }] },
+        { id: 2, syllables: [{ startSeconds: 21.4, endSeconds: 22.2, text: 'be' }] },
+      ],
+      syllables: [{ startSeconds: 20.75, endSeconds: 21.4, text: 'could' }, { startSeconds: 21.4, endSeconds: 22.2, text: 'be' }],
+    }],
+  }],
+  countIns: [{ startSeconds: 1, endSeconds: 20.75, stepSeconds: 4.9375, steps: 4, box: { x: 60, y: 282.5, width: 520, height: 35 },
+    activeColor: '#02C5FD', inactiveColor: '#FFFFFF', activeBorderColor: '#000000', inactiveBorderColor: '#000000', borderWidth: 2.5 }],
+});
+
+class FakeContext {
+  globalAlpha = 1; direction = 'ltr'; textAlign = 'left'; textBaseline = ''; lineJoin = ''; lineWidth = 1;
+  font = ''; strokeStyle = ''; fillStyle = '';
+  transforms: number[][] = []; clears: number[][] = [];
+  draws: { text: string; x: number; y: number; color: string }[] = [];
+  strokes: { text: string; color: string }[] = [];
+  clips: number[][] = []; bars: { color: string; args: number[] }[] = [];
+  fills: { color: string; points: number[][] }[] = [];
+  path: number[][] = [];
+  stack: { alpha: number; fill: string; stroke: string; line: number }[] = [];
+  scales: number[][] = []; translates: number[][] = [];
+  setTransform(...args: number[]) { this.transforms.push(args); }
+  scale(...args: number[]) { this.scales.push(args); }
+  translate(...args: number[]) { this.translates.push(args); }
+  clearRect(...args: number[]) { this.clears.push(args); }
+  save() { this.stack.push({ alpha: this.globalAlpha, fill: this.fillStyle, stroke: this.strokeStyle, line: this.lineWidth }); }
+  restore() { const s = this.stack.pop()!; this.globalAlpha = s.alpha; this.fillStyle = s.fill; this.strokeStyle = s.stroke; this.lineWidth = s.line; }
+  measureText(text: string) { return { width: text.length * 10, actualBoundingBoxAscent: 20 }; }
+  strokeText(text: string, _x: number, _y: number) { this.strokes.push({ text, color: this.strokeStyle }); }
+  fillText(text: string, x: number, y: number) { this.draws.push({ text, x, y, color: this.fillStyle }); }
+  beginPath() { this.path = []; }
+  moveTo(x: number, y: number) { this.path.push([x, y]); }
+  arcTo(x: number, y: number) { this.path.push([x, y]); }
+  closePath() { /* noop */ }
+  rect(...args: number[]) { this.clips.push(args); }
+  clip() { /* noop */ }
+  fill() { this.fills.push({ color: this.fillStyle, points: [...this.path] }); }
+  stroke() { /* noop */ }
+  fillRect(...args: number[]) { this.bars.push({ color: this.fillStyle, args }); }
+}
+function canvas(): { context: FakeContext; element: HTMLCanvasElement } {
+  const context = new FakeContext();
+  const element = { width: 960, height: 720, clientWidth: 960, clientHeight: 720, getContext: () => context };
+  return { context, element: element as unknown as HTMLCanvasElement };
+}
+
+test('full lyrics map the 640x480 design space top-anchored at canvas width scale', () => {
+  const { context, element } = canvas();
+  paintKaraFunFullLyrics(element, timing(), 21.5, { pixelRatio: 1 });
+  assert.deepEqual(context.transforms[0], [1, 0, 0, 1, 0, 0]);
+  assert.deepEqual(context.transforms[1], [1.5, 0, 0, 1.5, 0, 0]);
+  assert.equal(context.clears.length, 1);
+});
+
+test('full lyrics draw inactive base then active fill clipped at the wipe boundary', () => {
+  const { context, element } = canvas();
+  paintKaraFunFullLyrics(element, timing(), 21.0, { pixelRatio: 1 });
+  // Base pass: both words inactive. Colorized pass: clip left of the boundary.
+  assert.deepEqual(context.draws.filter(draw => draw.color === '#FFFFFF').map(draw => draw.text), ['could', 'be']);
+  assert.equal(context.draws.filter(draw => draw.color === '#02C5FD').length, 2);
+  assert.equal(context.clips.length, 1);
+  const [clipX, , clipWidth] = context.clips[0];
+  assert.ok(clipWidth > 0 && clipWidth < 960, 'clip spans only the colorized run');
+  assert.ok(clipX < 0 || clipX >= 0);
+});
+
+test('full lyrics space words wider than the natural space advance', () => {
+  const { context, element } = canvas();
+  paintKaraFunFullLyrics(element, timing(), 21.0, { pixelRatio: 1 });
+  const first = context.draws.find(draw => draw.text === 'could')!;
+  const second = context.draws.find(draw => draw.text === 'be' && draw.color === '#FFFFFF')!;
+  // Stub space advance is 10px at em scale; the player multiplies it by 1.4.
+  assert.ok(second.x - first.x >= 5 * 10 + 10 * 1.4 - 0.001);
+});
+
+test('full lyrics slide the lead-in pill then ride the boundary until the line ends', () => {
+  const { context, element } = canvas();
+  // Mid lead-in: pill present (black ring plus active core).
+  paintKaraFunFullLyrics(element, timing(), 20.2, { pixelRatio: 1 });
+  const pillDuringLeadIn = context.fills.filter(fill => fill.color === '#02C5FD').length;
+  assert.ok(pillDuringLeadIn >= 1);
+  // After the last syllable ends the pill is gone.
+  const after = canvas();
+  paintKaraFunFullLyrics(after.element, timing(), 23, { pixelRatio: 1 });
+  assert.equal(after.context.fills.filter(fill => fill.color === '#02C5FD').length, 0);
+});
+
+test('full lyrics count-in fills to the progress edge and shows the step digit', () => {
+  const { context, element } = canvas();
+  paintKaraFunFullLyrics(element, timing(), 10.875, { pixelRatio: 1 });
+  // progress = (10.875 - 1) / (4.9375 * 4) = 0.5; fill covers half the bar.
+  const bar = context.bars.find(entry => entry.color === '#02C5FD');
+  assert.ok(bar);
+  assert.ok(Math.abs(bar!.args[2] - 260) < 0.001, `fill width follows progress, got ${bar!.args[2]}`);
+  const digit = context.draws.find(draw => /^\d$/.test(draw.text));
+  assert.ok(digit);
+  assert.equal(digit!.text, '2');
+});

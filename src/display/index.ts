@@ -9,6 +9,7 @@ import { createPhotoOverlay } from './photo-overlay';
 import { mediaFailure, playFailure, type MediaFailure } from './media-error';
 import { KaraFunPlayer, type KaraFunPlayerEvent, type KaraFunStemSource } from './karafun-player';
 import { paintKaraFunLyrics } from './karafun-lyrics';
+import { paintKaraFunFullLyrics } from './karafun-full-lyrics';
 import { paintKaraFunFull, KaraFunSceneImages, primeKaraFunSceneImages, loadKaraFunSceneFonts } from './karafun-full-render';
 import type { KaraFunTiming } from '../domain/karafun-kit-timing';
 import type { KaraFunScene } from '../domain/karafun-scene';
@@ -188,11 +189,14 @@ function animateNativeLyrics(): void {
   const kit = current.kind === 'tpvkit';
   if (kit) syncKitBackdrop(position, snapshot?.generation === current.generation && snapshot.status === 'playing');
   const style = kit && 'tpvkitStyle' in timing ? timing.tpvkitStyle : undefined;
-  paintKaraFunLyrics(lyrics, timing, position, { fontFamily: style?.fontFamily ?? fontFamily,
-    ...(style ? { outlineColor: style.outlineColor, preserveAuthoredColors: true } : { preserveAuthoredColors: preserveKaraFunColors }) });
   // In full-fidelity mode the scene canvas paints underneath the lyric canvas,
   // which stays on top with its progressive fill, count-ins and bars.
-  if (fullRenderer && fullCanvas && current.kind === 'karafun' && current.karaFun.scene)
+  if (fullRenderer && current.kind === 'karafun')
+    paintKaraFunFullLyrics(lyrics, timing, position, { fontFamily });
+  else
+    paintKaraFunLyrics(lyrics, timing, position, { fontFamily: style?.fontFamily ?? fontFamily,
+      ...(style ? { outlineColor: style.outlineColor, preserveAuthoredColors: true } : { preserveAuthoredColors: preserveKaraFunColors }) });
+  if (fullRenderer && current.kind === 'karafun' && current.karaFun.scene && fullCanvas)
     paintKaraFunFull(fullCanvas, current.karaFun.scene, position, { reducedMotion, fontFamily, images: { resolve: reference => sceneImages.resolve(reference) } });
   nativeAnimation = window.requestAnimationFrame(animateNativeLyrics);
 }

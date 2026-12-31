@@ -12,6 +12,8 @@ import {
   primeKaraFunSceneImages,
 } from './karafun-full-render';
 import { KaraFunKitError, parseKaraFunKit, type KaraFunKit } from '../domain/karafun-kit';
+import type { KaraFunTiming } from '../domain/karafun-kit-timing';
+import { paintKaraFunFullLyrics } from './karafun-full-lyrics';
 import { karaFunLayerEntries } from '../domain/karafun-evaluator';
 import { parseKaraFunScene } from '../domain/karafun-scene';
 import type {
@@ -267,13 +269,13 @@ async function generateSyntheticImage(label: string): Promise<ArrayBuffer | null
 
 // ── Presets and kit loading ──────────────────────────────────────────────────
 
-type Preset = { name: string; scene: KaraFunScene; duration: number; images: KaraFunSceneImages; detail: string };
+type Preset = { name: string; scene: KaraFunScene; duration: number; images: KaraFunSceneImages; detail: string; timing: KaraFunTiming | null };
 
 const presets: Preset[] = [
-  { name: 'Background & flashes', scene: backgroundPreset(), duration: 16, images: new KaraFunSceneImages({ fetchBytes: syntheticImage }), detail: '8 events, no layers' },
-  { name: 'Image stage', scene: imagePreset(), duration: 14, images: new KaraFunSceneImages({ fetchBytes: syntheticImage }), detail: '4 image layers, 4 synthetic images' },
-  { name: 'Backing vocals', scene: textPreset(), duration: 14, images: new KaraFunSceneImages({ fetchBytes: syntheticImage }), detail: '1 text layer, 8 syllables' },
-  { name: 'Full combination', scene: fullPreset(), duration: 16, images: new KaraFunSceneImages({ fetchBytes: syntheticImage }), detail: 'events + images + text' },
+  { name: 'Background & flashes', scene: backgroundPreset(), duration: 16, images: new KaraFunSceneImages({ fetchBytes: syntheticImage }), detail: '8 events, no layers', timing: null },
+  { name: 'Image stage', scene: imagePreset(), duration: 14, images: new KaraFunSceneImages({ fetchBytes: syntheticImage }), detail: '4 image layers, 4 synthetic images', timing: null },
+  { name: 'Backing vocals', scene: textPreset(), duration: 14, images: new KaraFunSceneImages({ fetchBytes: syntheticImage }), detail: '1 text layer, 8 syllables', timing: null },
+  { name: 'Full combination', scene: fullPreset(), duration: 16, images: new KaraFunSceneImages({ fetchBytes: syntheticImage }), detail: 'events + images + text', timing: null },
 ];
 
 const sceneSelect = document.getElementById('scene') as HTMLSelectElement;
@@ -285,6 +287,10 @@ const aspectSelect = document.getElementById('aspect') as HTMLSelectElement;
 const reducedInput = document.getElementById('reduced') as HTMLInputElement;
 const compositeSelect = document.getElementById('composite') as HTMLSelectElement;
 const canvas = document.getElementById('preview') as HTMLCanvasElement;
+const lyricsCanvas = document.getElementById('lyrics') as HTMLCanvasElement;
+const lyricsOnInput = document.getElementById('lyricson') as HTMLInputElement;
+const lyricFontInput = document.getElementById('lyricfont') as HTMLInputElement;
+let lyricFontFamily: string | null = null;
 const timeReadout = document.getElementById('time') as HTMLSpanElement;
 const frameReadout = document.getElementById('frame') as HTMLSpanElement;
 const infoReadout = document.getElementById('info') as HTMLSpanElement;
@@ -390,6 +396,7 @@ async function openKit(file: File): Promise<void> {
     duration: sceneDuration(scene),
     images,
     detail: `${kit.artwork.length} image(s), ${kit.fonts.length} font(s), ${scene.layers.length} layer(s)`,
+    timing: kit.timing,
   };
   presets.push(preset);
   images.use(file.name);
@@ -451,6 +458,16 @@ function tick(now: number): void {
     images: preset.images,
     opacityComposite: compositeSelect.value as 'source-over' | 'overlay' | 'lighter' | 'multiply' | 'screen',
   });
+  if (lyricsOnInput.checked && preset.timing) {
+    lyricsCanvas.style.width = `${width}px`;
+    lyricsCanvas.style.height = `${height}px`;
+    paintKaraFunFullLyrics(lyricsCanvas, preset.timing, position, {
+      width,
+      height,
+      pixelRatio: Math.min(globalThis.devicePixelRatio || 1, 2),
+      ...(lyricFontFamily ? { fontFamily: lyricFontFamily } : {}),
+    });
+  } else lyricsCanvas.getContext('2d')?.clearRect(0, 0, lyricsCanvas.width, lyricsCanvas.height);
   frameReadout.textContent = `frame: ${(performance.now() - started).toFixed(1)} ms`;
   timeReadout.textContent = `${position.toFixed(2)} s / ${preset.duration.toFixed(2)} s`;
   globalThis.requestAnimationFrame(tick);
@@ -469,6 +486,19 @@ positionInput.addEventListener('input', () => { position = Number(positionInput.
 speedSelect.addEventListener('change', () => { /* read every frame */ });
 aspectSelect.addEventListener('change', () => { /* read every frame */ });
 reducedInput.addEventListener('change', () => { /* read every frame */ });
+// The player's lyric face is not bundled with the app; the harness registers a
+// locally chosen file (e.g. the Okine Sans downloads) under a private family.
+lyricFontInput.addEventListener('change', () => {
+  const file = lyricFontInput.files?.[0];
+  if (!file) return;
+  void file.arrayBuffer().then(async bytes => {
+    const face = new FontFace('KaraFunLyricPreview', bytes);
+    await face.load();
+    document.fonts.add(face);
+    lyricFontFamily = 'KaraFunLyricPreview, sans-serif';
+    setError('');
+  }).catch(error => setError(`Lyric font could not be loaded: ${String(error)}`));
+});
 
 // Synchronous frame-time probe for perf runs: warms each loaded preset with
 // one unmeasured frame, then paints the requested frames at an explicit canvas
