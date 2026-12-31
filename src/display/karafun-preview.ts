@@ -12,6 +12,7 @@ import {
   primeKaraFunSceneImages,
 } from './karafun-full-render';
 import { KaraFunKitError, parseKaraFunKit, type KaraFunKit } from '../domain/karafun-kit';
+import { karaFunLayerEntries } from '../domain/karafun-evaluator';
 import { parseKaraFunScene } from '../domain/karafun-scene';
 import type {
   KaraFunScene,
@@ -289,6 +290,34 @@ const infoReadout = document.getElementById('info') as HTMLSpanElement;
 const errorBox = document.getElementById('error') as HTMLDivElement;
 const diagnosticsBox = document.getElementById('diagnostics') as HTMLDetailsElement;
 const diagnosticsList = document.getElementById('diagnostics-list') as HTMLUListElement;
+const layersBox = document.getElementById('layers') as HTMLDetailsElement;
+const layersList = document.getElementById('layers-list') as HTMLDivElement;
+
+// Layer indices hidden via the checklist; the evaluator suppresses them so a
+// scene can be inspected one layer at a time.
+let hiddenLayers = new Set<number>();
+
+function rebuildLayerList(scene: KaraFunScene): void {
+  hiddenLayers = new Set();
+  layersList.replaceChildren();
+  const entries = karaFunLayerEntries(scene);
+  if (!entries.length) { layersBox.hidden = true; return; }
+  for (const entry of entries) {
+    const label = document.createElement('label');
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.checked = true;
+    checkbox.addEventListener('change', () => {
+      if (checkbox.checked) hiddenLayers.delete(entry.index);
+      else hiddenLayers.add(entry.index);
+    });
+    const text = document.createElement('span');
+    text.textContent = `${entry.index}: ${entry.kind} · ${entry.label}`;
+    label.append(checkbox, text);
+    layersList.append(label);
+  }
+  layersBox.hidden = false;
+}
 
 function rebuildSceneSelect(): void {
   sceneSelect.replaceChildren();
@@ -395,6 +424,7 @@ function applyPreset(): void {
   preset.images.use(preset.name);
   primeKaraFunSceneImages(preset.images, preset.scene);
   showDiagnostics(preset.scene);
+  rebuildLayerList(preset.scene);
   infoReadout.textContent = `${preset.detail} · ${preset.scene.events.length} event(s)`;
 }
 
@@ -416,6 +446,7 @@ function tick(now: number): void {
     height,
     pixelRatio: Math.min(globalThis.devicePixelRatio || 1, 2),
     reducedMotion: reducedInput.checked,
+    hiddenLayers,
     images: preset.images,
   });
   frameReadout.textContent = `frame: ${(performance.now() - started).toFixed(1)} ms`;

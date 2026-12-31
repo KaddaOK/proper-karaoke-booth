@@ -68,7 +68,26 @@ export type KaraFunEvaluationOptions = {
   // Reduced Motion strips motion, flashes and transitions; only the canvas
   // background color, lyric text and progress-bar data survive.
   reducedMotion?: boolean;
+  // Layer indices (into the scene's layer list) to suppress, for inspecting a
+  // scene one layer at a time. The app never sets this; only the preview
+  // harness uses it to isolate layers during calibration.
+  hiddenLayers?: ReadonlySet<number>;
 };
+
+// One row of the preview harness's layer checklist. `index` feeds
+// hiddenLayers; `label` names the layer (its image reference or first line).
+export type KaraFunLayerEntry = { index: number; kind: 'text' | 'image'; label: string };
+
+// Lists the scene's layers in scene order for per-layer inspection UIs.
+export function karaFunLayerEntries(scene: KaraFunScene): KaraFunLayerEntry[] {
+  return scene.layers.map((layer, index) => ({
+    index,
+    kind: layer.kind === 'text' ? 'text' : 'image',
+    label: layer.kind === 'text'
+      ? layer.lines[0]?.syllables.map(s => s.text).join('') ?? '(empty)'
+      : layer.image ?? `(layer ${layer.id})`,
+  }));
+}
 
 export type KaraFunDrawTransform = { x: number; y: number; scale: number };
 
@@ -86,6 +105,10 @@ export type KaraFunDrawItem =
     // Entry animation for the current image swap: the engine's enter effect
     // name plus eased progress in [0, 1] (1 = settled).
     enter: { effect: string; progress: number } | null;
+    // Image being replaced while the entry animation runs. Backdrop pushes
+    // slide the outgoing and incoming image together as one panorama, so the
+    // painter draws both; null once the swap settles or with no transition.
+    from: string | null;
   }
   | {
     kind: 'syllable';
@@ -474,6 +497,19 @@ function evaluateImageLayer(layer: KaraFunSceneImageLayer, files: KaraFunSceneFi
     ? { effect: imageFrame.frame.target.effect, progress: karaFunEase(imageFrame.frame.easing, imageFrame.progress) }
     : null;
 
+  // Mid-transition, the image being replaced travels with the incoming one.
+  // Two ChgBgImg commands can share one burst timestamp (the first shows the
+  // outgoing image with no transition, the second starts the push), so the
+  // outgoing reference is the previous frame on the track, or the layer's
+  // initial image when the push starts the track.
+  let from: string | null = null;
+  if (imageFrame.frame && imageFrame.frame.target.kind === 'image'
+    && imageFrame.frame.durationSeconds > 0 && imageFrame.progress < 1) {
+    const previous = previousFrame(layerTrack(layer, 'bgImage') ?? [], imageFrame.frame);
+    const previousImage = previous && previous.target.kind === 'image' ? previous.target.image : null;
+    from = resolveImage(files, previousImage ?? layer.image);
+  }
+
   const imageColor = sampleTrack(layerTrack(layer, 'imageColor'), position, layer.imageColor).value as string;
   const offsetX = sampleTrack(layerTrack(layer, 'offsetX'), position, layer.offsetX).value as number;
   const offsetY = sampleTrack(layerTrack(layer, 'offsetY'), position, layer.offsetY).value as number;
@@ -488,6 +524,7 @@ function evaluateImageLayer(layer: KaraFunSceneImageLayer, files: KaraFunSceneFi
     blend: layer.alphaBlending.toLowerCase() === 'additive' ? 'additive' : 'opacity',
     transform: { x: offsetX, y: offsetY, scale: layer.zoomScale / 100 },
     enter,
+    from,
   });
   return items;
 }
@@ -518,17 +555,17 @@ export function evaluateKaraFunScene(scene: KaraFunScene, positionSeconds: numbe
   // ChgColFilter grade — the preset visualizer itself is out of scope).
   // Reduced Motion removes them entirely, together with their grades.
   if (!reducedMotion) {
-    for (const layer of scene.layers) {
-      if (layer.kind === 'text') continue;
+    scene.layers.forEach((layer, index) => {
+      if (layer.kind === 'text' || options.hiddenLayers?.has(index)) return;
       items.push(...evaluateImageLayer(layer, scene.files, position));
-    }
+    });
   }
 
   // Text layers.
-  for (const layer of scene.layers) {
-    if (layer.kind !== 'text') continue;
+  scene.layers.forEach((layer, index) => {
+    if (layer.kind !== 'text' || options.hiddenLayers?.has(index)) return;
     items.push(...evaluateTextLayer(layer, position, reducedMotion));
-  }
+  });
 
   // Bump flash from the active event.
   const event = activeEvent(scene, position);

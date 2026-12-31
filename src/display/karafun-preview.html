@@ -24,6 +24,8 @@
     #error { color: #f28b82; white-space: pre-wrap; }
     details { color: #9aa0a6; }
     details ul { margin: 6px 0; padding-left: 20px; max-height: 200px; overflow: auto; }
+    #layers-list { display: flex; flex-wrap: wrap; gap: 4px 14px; max-height: 200px; overflow: auto; padding: 6px 0; }
+    #layers-list label { display: flex; gap: 5px; align-items: center; color: #e8eaed; }
     .hint { color: #9aa0a6; }
   </style>
 </head>
@@ -62,6 +64,10 @@
     <span id="info"></span>
   </div>
   <div id="error"></div>
+  <details id="layers" hidden>
+    <summary>Layers (uncheck to hide)</summary>
+    <div id="layers-list"></div>
+  </details>
   <details id="diagnostics" hidden>
     <summary>Scene diagnostics</summary>
     <ul id="diagnostics-list"></ul>

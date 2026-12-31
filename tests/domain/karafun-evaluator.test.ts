@@ -127,6 +127,48 @@ test('evaluator under reduced motion keeps background and lyric text only', () =
   assert.equal(normal.some(item => item.kind === 'image'), true);
 });
 
+test('evaluator pairs a backdrop push with the outgoing image until it settles', () => {
+  // One burst shows the outgoing image with no transition and immediately
+  // starts a long push with the incoming image; mid-push both travel together.
+  const scene = parseKaraFunScene(
+    '<root><karaoke version="1.0" producer="Recisio" duration="100"/>' +
+    '<files><file index="0" label="bg.jpg"/></files>' +
+    '<effect><id>51</id><enabled>-1</enabled>' +
+    '<anim0>1|ChgBgImg:LibImage=0,Effect=NoTransition,TransitionTime=0,TransType=Linear' +
+    '|ChgBgImg:LibImage=h2.jpg,Effect=MoveLeft,TransitionTime=34.68,TransType=Linear</anim0>' +
+    '</effect></root>');
+  const image = (position: number) => {
+    const item = evaluateKaraFunScene(scene, position).find(entry => entry.kind === 'image');
+    return item && item.kind === 'image' ? item : null;
+  };
+  const mid = image(10);
+  assert.ok(mid);
+  assert.equal(mid.image, 'h2.jpg');
+  assert.equal(mid.from, 'bg.jpg');
+  assert.ok(mid.enter && mid.enter.effect === 'MoveLeft');
+  assert.ok(mid.enter.progress > 0 && mid.enter.progress < 1);
+  // Once the push settles there is no outgoing image left to draw.
+  const settled = image(40);
+  assert.ok(settled);
+  assert.equal(settled.image, 'h2.jpg');
+  assert.equal(settled.from, null);
+});
+
+test('evaluator suppresses layers listed in hiddenLayers', () => {
+  const withImage = parseKaraFunScene(
+    '<root><karaoke version="1.0" producer="Recisio" duration="100">' +
+    '<event id="1"><start>00:00:00,000</start><bgcolor>101010</bgcolor></event>' +
+    '</karaoke><files><file index="0" label="bg.jpg"/></files>' +
+    '<effect><id>51</id><enabled>-1</enabled>' +
+    '<anim0>0|ChgBgImg:LibImage=0,Effect=NoTransition,TransitionTime=0,TransType=Linear</anim0></effect>' +
+    '<effect><id>1</id><enabled>-1</enabled>' +
+    '<sync0>50</sync0><font>F.ttf*20</font><textcount>1</textcount><text0>hi</text0></effect></root>');
+  assert.equal(evaluateKaraFunScene(withImage, 1).some(item => item.kind === 'image'), true);
+  const items = evaluateKaraFunScene(withImage, 1, { hiddenLayers: new Set([0]) });
+  assert.equal(items.some(item => item.kind === 'image'), false);
+  assert.equal(syllables(items).length, 1);
+});
+
 test('evaluator is pure and never throws on an empty scene or odd positions', () => {
   const scene = parseKaraFunScene('<root><karaoke version="1.0" producer="Recisio" duration="100"/></root>');
   assert.deepEqual(evaluateKaraFunScene(scene, 0), []);

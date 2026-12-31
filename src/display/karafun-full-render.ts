@@ -35,6 +35,8 @@ export type KaraFunFullRenderOptions = {
   // Device pixel ratio; capped at 2 so a 3x+ display cannot quadruple fill cost.
   pixelRatio?: number;
   reducedMotion?: boolean;
+  // Layer indices to suppress (preview-harness isolation); see the evaluator.
+  hiddenLayers?: ReadonlySet<number>;
   // Resolves a scene image reference (kit manifest label) to a decoded bitmap.
   // References that resolve to null are skipped silently.
   images?: { resolve(reference: string): ImageBitmap | null };
@@ -49,10 +51,12 @@ function perspectiveScale(depth: number): number {
   return DEPTH_FOCAL / factor;
 }
 
-// Enter-transition slide for a ChgBgImg effect: the incoming image starts
-// offset one scene dimension away and eases into place. Direction assumption
-// (name = travel direction of the incoming image) is unverified against the
-// reference player.
+// Enter-transition slide for a ChgBgImg effect. The name is the travel
+// direction of the incoming image: MoveLeft enters from the right edge and
+// travels left. The outgoing image travels the same way one panel width ahead,
+// so the pair reads as a single panorama sliding across the screen; the slide
+// distance is the panel's own size, not the scene plane's, because backdrop
+// images are drawn at native size and can be wider than the 640×480 plane.
 const ENTER_SLIDES: Record<string, [number, number]> = {
   moveleft: [1, 0],
   moveright: [-1, 0],
@@ -60,11 +64,11 @@ const ENTER_SLIDES: Record<string, [number, number]> = {
   movebottom: [0, -1],
 };
 
-function enterOffset(effect: string, progress: number): [number, number] {
+function enterOffset(effect: string, progress: number, extentWidth: number, extentHeight: number): [number, number] {
   const slide = ENTER_SLIDES[effect.toLowerCase()];
   if (!slide) return [0, 0];
   const remaining = 1 - Math.max(0, Math.min(1, progress));
-  return [slide[0] * KARAFUN_SCENE_WIDTH * remaining, slide[1] * KARAFUN_SCENE_HEIGHT * remaining];
+  return [slide[0] * extentWidth * remaining, slide[1] * extentHeight * remaining];
 }
 
 function alphaOf(color: string): number {
@@ -120,14 +124,33 @@ function drawImage(context: CanvasRenderingContext2D, item: Extract<KaraFunDrawI
   if (!item.image || !images) return;
   const bitmap = images.resolve(item.image);
   if (!bitmap) return;
-  const [slideX, slideY] = item.enter ? enterOffset(item.enter.effect, item.enter.progress) : [0, 0];
-  const centerX = KARAFUN_SCENE_WIDTH / 2 + item.transform.x + slideX;
-  const centerY = KARAFUN_SCENE_HEIGHT / 2 + item.transform.y + slideY;
+  const [slideX, slideY] = item.enter ? enterOffset(item.enter.effect, item.enter.progress, bitmap.width, bitmap.height) : [0, 0];
+  const centerX = KARAFUN_SCENE_WIDTH / 2 + item.transform.x;
+  const centerY = KARAFUN_SCENE_HEIGHT / 2 + item.transform.y;
   const scale = item.transform.scale * perspectiveScale(item.depth);
+  // Mid-push the outgoing image trails the incoming one so their facing edges
+  // stay glued: the pair reads as one panorama sliding across the screen. The
+  // center offset is half the sum of the two sizes, applied along the slide
+  // axis only, so a horizontal push keeps both panels on the same centerline;
+  // for equal panels this puts the outgoing image exactly one panel behind at
+  // start and one panel ahead of home at settle.
+  const outgoing = item.from && item.enter ? images.resolve(item.from) : null;
+  if (outgoing) {
+    context.save();
+    context.globalAlpha = Math.max(0, Math.min(1, item.alpha));
+    if (item.blend === 'additive') context.globalCompositeOperation = 'lighter';
+    context.translate(
+      centerX + slideX - Math.sign(slideX) * (outgoing.width + bitmap.width) / 2,
+      centerY + slideY - Math.sign(slideY) * (outgoing.height + bitmap.height) / 2,
+    );
+    if (scale !== 1) context.scale(scale, scale);
+    context.drawImage(outgoing, -outgoing.width / 2, -outgoing.height / 2);
+    context.restore();
+  }
   context.save();
   context.globalAlpha = Math.max(0, Math.min(1, item.alpha));
   if (item.blend === 'additive') context.globalCompositeOperation = 'lighter';
-  context.translate(centerX, centerY);
+  context.translate(centerX + slideX, centerY + slideY);
   if (scale !== 1) context.scale(scale, scale);
   context.drawImage(bitmap, -bitmap.width / 2, -bitmap.height / 2);
   context.restore();
@@ -161,7 +184,7 @@ export function paintKaraFunFull(canvas: HTMLCanvasElement, scene: KaraFunScene,
   context.fillStyle = NEUTRAL_BACKGROUND;
   context.fillRect(0, 0, canvas.width, canvas.height);
 
-  const items = evaluateKaraFunScene(scene, position, { reducedMotion: options.reducedMotion === true });
+  const items = evaluateKaraFunScene(scene, position, { reducedMotion: options.reducedMotion === true, hiddenLayers: options.hiddenLayers });
 
   // Background color (if the kit declares one) replaces the neutral base. It
   // fills the whole canvas, not just the scene rectangle: backgrounds are

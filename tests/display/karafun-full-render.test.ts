@@ -193,15 +193,41 @@ test('painter accepts the image cache instance directly without losing its recei
   }
 });
 
-test('painter slides an entering image one scene width and eases it into place', () => {
+test('painter slides an entering image one panel width and eases it into place', () => {
   const scene = sceneXml('',
     '<effect><id>51</id><enabled>-1</enabled>' +
     '<anim0>100|ChgBgImg:LibImage=bg.jpg,Effect=MoveLeft,TransitionTime=1,TransType=Linear</anim0></effect>');
   const context = new FakeContext();
-  // Mid-transition: the image center is half a scene width right of its home.
+  // Mid-transition: the image center is half of its own panel width right of
+  // its home — the slide distance is the bitmap size, not the scene plane's.
   paintKaraFunFull(fakeCanvas(640, 480, context), scene, 1.5, { images: resolveImages });
   const moves = context.ops.filter(op => op.op === 'translate') as Array<Extract<Op, { op: 'translate' }>>;
-  assert.ok(moves.some(move => Math.abs(move.x - 640) < 0.001 && Math.abs(move.y - 240) < 0.001));
+  assert.ok(moves.some(move => Math.abs(move.x - 370) < 0.001 && Math.abs(move.y - 240) < 0.001));
+});
+
+test('painter draws a backdrop push as two edge-adjacent panels sliding together', () => {
+  // The outgoing panel travels one panel width behind the incoming one, so the
+  // pair stays seamless across the screen instead of sliding over bare backdrop.
+  const scene = sceneXml('',
+    '<effect><id>51</id><enabled>-1</enabled>' +
+    '<anim0>100|ChgBgImg:LibImage=bg.jpg,Effect=NoTransition,TransitionTime=0,TransType=Linear' +
+    '|ChgBgImg:LibImage=near.jpg,Effect=MoveLeft,TransitionTime=100,TransType=Linear</anim0></effect>');
+  // At the start of the push the outgoing panel still fills its home position
+  // and the incoming one waits one panel width off to the right.
+  const startContext = new FakeContext();
+  paintKaraFunFull(fakeCanvas(640, 480, startContext), scene, 1, { images: resolveImages });
+  const startMoves = startContext.ops.filter(op => op.op === 'translate') as Array<Extract<Op, { op: 'translate' }>>;
+  assert.ok(startMoves.some(move => Math.abs(move.x - 320) < 0.001 && Math.abs(move.y - 240) < 0.001));
+  assert.ok(startMoves.some(move => Math.abs(move.x - 420) < 0.001 && Math.abs(move.y - 240) < 0.001));
+
+  const context = new FakeContext();
+  paintKaraFunFull(fakeCanvas(640, 480, context), scene, 51, { images: resolveImages });
+  const images = context.ops.filter(op => op.op === 'image') as Array<Extract<Op, { op: 'image' }>>;
+  assert.deepEqual(images.map(image => image.label), ['bg.jpg', 'near.jpg']);
+  const moves = context.ops.filter(op => op.op === 'translate') as Array<Extract<Op, { op: 'translate' }>>;
+  // Halfway through: the pair has travelled half a panel, edges still glued.
+  assert.ok(moves.some(move => Math.abs(move.x - 270) < 0.001 && Math.abs(move.y - 240) < 0.001));
+  assert.ok(moves.some(move => Math.abs(move.x - 370) < 0.001 && Math.abs(move.y - 240) < 0.001));
 });
 
 test('painter skips image references that do not resolve', () => {
