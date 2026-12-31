@@ -187,6 +187,14 @@ const zeroShape: KaraFunShape = () => [0, 0, 0];
 // these per axis (the engine inlines the diagonal lambdas; the per-axis
 // assignment below is a reconstruction consistent with the recovered ramps).
 const RAMP_UNITS = 500;
+
+// Frame-index driver for trajectories, recovered from the engine runtime: the
+// record index is the word's age against a hardcoded 100 Hz clock plus a frame
+// base (constructor default 500), truncated with an f32 round-trip of the
+// seconds value. The engine's frame cap and any content-driven base override
+// are not extracted from kits yet, so the index runs past the cap.
+const TRAJECTORY_FRAME_RATE = 100;
+const TRAJECTORY_FRAME_BASE = 500;
 const rise = (x: number): number => (RAMP_UNITS - x) / 30;
 const fall = (x: number): number => (x - RAMP_UNITS) / 30;
 
@@ -244,16 +252,22 @@ const EFFECT_SHAPES: Record<string, KaraFunShape> = {
 // applies as-is — ground truth: PlainBottomToTop rises from below its anchor.
 // Unknown or missing names produce the no-op shape (the engine's fallback for
 // unrecognized trajectory/effect names).
-export function karaFunMotionOffset(motion: KaraFunSceneMotion | null | undefined, lifeT: number, xLimit?: number): [number, number, number] {
+export function karaFunMotionOffset(motion: KaraFunSceneMotion | null | undefined, ageSeconds: number, lifeT: number, xLimit?: number): [number, number, number] {
   if (!motion) return [0, 0, 0];
   const name = motion.name.toLowerCase();
+  const isTrajectory = name in TRAJECTORY_SHAPES;
   const shape = TRAJECTORY_SHAPES[name] || EFFECT_SHAPES[name] || zeroShape;
   const [p1, p2, p3, p4] = motion.params;
   const speed = Math.min(16, Math.max(0.25, p1));
-  // The shape input advances across the syllable's normalized lifetime, so the
-  // recovered ramp plays out over the display window; p1 speeds the input up
-  // and the shape holds its completed state past the input limit.
-  const x = Math.min(RAMP_UNITS * clamp01(lifeT) * speed, xLimit ?? RAMP_UNITS);
+  // Trajectories read their shape input straight off the playback clock: the
+  // engine precomputes one record per frame index and picks record[frame], so
+  // the ramp keeps advancing past its zero crossing instead of stopping at the
+  // syllable's lifetime. Selection effects keep the provisional lifetime-driven
+  // input (their own record scale is not recovered yet), holding the completed
+  // state past the input limit.
+  const x = isTrajectory
+    ? (TRAJECTORY_FRAME_BASE + Math.trunc(Math.fround(ageSeconds) * TRAJECTORY_FRAME_RATE)) * speed
+    : Math.min(RAMP_UNITS * clamp01(lifeT) * speed, xLimit ?? RAMP_UNITS);
   const [c0, c1, c2] = shape(x);
   return [c0 * p2, c1 * p3, c2 * p4];
 }
@@ -457,13 +471,14 @@ function evaluateTextLayer(layer: KaraFunSceneTextLayer, position: number, reduc
       if (layer.isFade && !reducedMotion) {
         alpha = Math.min(clamp01((position - start) / LINE_FADE_SECONDS), clamp01((end - position) / LINE_FADE_SECONDS));
       }
-      const lifeT = reducedMotion ? 0 : clamp01((position - start) / Math.max(0.001, end - start));
-      const [tx, ty, tz] = karaFunMotionOffset(trajectory, lifeT);
+      const age = reducedMotion ? 0 : Math.max(0, position - start);
+      const lifeT = reducedMotion ? 0 : clamp01(age / Math.max(0.001, end - start));
+      const [tx, ty, tz] = karaFunMotionOffset(trajectory, age, lifeT);
       // The selection-effect quadratics (e.g. ZoomOutAndIn) return to zero
       // depth at 16% into the ramp; past that the effect has completed, so hold
       // the completed state instead of letting the raw quadratic drive depth
       // negative and magnify the glyph without limit.
-      const [ex, ey, ez] = karaFunMotionOffset(layer.selTextEffect, lifeT, RAMP_UNITS * 0.16);
+      const [ex, ey, ez] = karaFunMotionOffset(layer.selTextEffect, age, lifeT, RAMP_UNITS * 0.16);
       items.push({
         kind: 'syllable',
         text: syllable.text,

@@ -226,16 +226,21 @@ test('evaluator lays out split syllables flush inside a word and gaps between wo
   assert.equal(six - ven, 3 * 11 + 6);
 });
 
-test('evaluator rises PlainBottomToTop syllables from below their anchor', () => {
+test('evaluator drives PlainBottomToTop from the recovered 100 Hz frame index', () => {
   const scene = textKit('',
     '<sync0>0</sync0><font>F.ttf*20</font>' +
     '<trajectory>PlainBottomToTop*1*1*4.756828*1</trajectory>' +
     '<textcount>1</textcount><text0>five</text0>');
   const y = (position: number) => syllables(evaluateKaraFunScene(scene, position))[0].transform.y;
-  const early = y(0.5);
-  const late = y(1);
-  assert.ok(early > 240, 'the syllable spawns below the scene centre');
-  assert.ok(late < early, 'and rises over its lifetime');
+  // Frame base 500 lands on the ramp's zero crossing, so the syllable starts at
+  // its anchor; each further frame index moves the (500−x)/30 ramp down, and
+  // the index advances at the recovered 100 Hz.
+  const y0 = y(0);
+  const y1 = y(1);
+  const y2 = y(2);
+  assert.ok(Math.abs(y0 - 240) < 1e-6, 'starts at the anchor');
+  assert.ok(y1 < y0 && y2 < y1, 'and rises as the frame index advances');
+  assert.ok(Math.abs((y0 - y1) - (100 / 30) * 4.756828) < 0.01, 'at 100 frames per second');
 });
 
 test('evaluator keeps the text layer offsetz out of the camera projection', () => {
