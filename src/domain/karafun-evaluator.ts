@@ -478,11 +478,27 @@ function evaluateTextLayer(layer: KaraFunSceneTextLayer, position: number, reduc
 
   const items: KaraFunDrawItem[] = [];
   const anchorX = KARAFUN_SCENE_WIDTH / 2 + offsetX;
-  const anchorY = KARAFUN_SCENE_HEIGHT / 2 + offsetY;
+  // offsety is stored in world coordinates (positive = up); screen Y grows
+  // downward, so the conversion subtracts. Its sign also tells which way the
+  // text travels: negative → upward motion, positive → downward.
+  const anchorY = KARAFUN_SCENE_HEIGHT / 2 - offsetY;
   let cursor = 0;
 
   for (const line of layer.lines) {
     const layout = lineLayout(layer, syllables, line.index);
+    // Syllable-count spawn nudge: longer lines start nearer the travel edge so
+    // they have room to cross the screen. Small nudge on top of the offsety
+    // base; offsety = 0 has no known direction and stays centered (flagged in
+    // PORT-NOTES as an open question).
+    const spokenSyllables = line.syllables.filter(s => !s.timingOnly && s.text !== '_').length;
+    let spawnNudge = 0;
+    if (offsetY < 0) {
+      // Upward motion: spawn below center, further down for more syllables.
+      spawnNudge = spokenSyllables >= 4 ? 240 : spokenSyllables === 3 ? 160 : spokenSyllables === 2 ? 144 : 120;
+    } else if (offsetY > 0) {
+      // Downward motion: spawn above center, further up for more syllables.
+      spawnNudge = spokenSyllables >= 4 ? -240 : spokenSyllables === 3 ? -160 : spokenSyllables === 2 ? -144 : -120;
+    }
     // Alignment: position the laid-out line as a whole — center, right, or
     // left relative to the anchor.
     let lineX = anchorX;
@@ -527,7 +543,7 @@ function evaluateTextLayer(layer: KaraFunSceneTextLayer, position: number, reduc
         outline: frameColor,
         frametype: layer.frameType,
         font: layer.font,
-        transform: { x: lineX + (layout.offsets.get(slotInLine - 1) ?? 0) + tx + ex, y: anchorY + ty + ey, scale: 1 },
+        transform: { x: lineX + (layout.offsets.get(slotInLine - 1) ?? 0) + tx + ex, y: anchorY + spawnNudge + ty + ey, scale: 1 },
       });
     }
   }
