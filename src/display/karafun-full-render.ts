@@ -42,6 +42,19 @@ function perspectiveScale(depth: number): number {
   return DEPTH_DISTANCE / factor;
 }
 
+// Backing-text depth projection: the selection effect's zoom depth divides
+// through its own, much farther camera distance than the image layers'.
+// Measured against HotToGo's ZoomOutAndIn: the vertex shrinks glyphs to ~0.87x
+// rather than 0.5x, and a fly-past glyph reaches ~2x around 2s instead of
+// slamming the magnification cap at 1.6s; the divide also spreads syllables
+// apart and pulls them together as their depths change, matching the captures.
+const TEXT_EFFECT_DEPTH_DISTANCE = 64;
+
+function textPerspectiveScale(depth: number): number {
+  const factor = Math.max(TEXT_EFFECT_DEPTH_DISTANCE / MAX_DEPTH_SCALE, TEXT_EFFECT_DEPTH_DISTANCE + depth);
+  return TEXT_EFFECT_DEPTH_DISTANCE / factor;
+}
+
 
 
 // lookAt projection of a scene-space point: magnification is centered on the
@@ -125,7 +138,7 @@ function drawSyllable(context: CanvasRenderingContext2D, item: Extract<KaraFunDr
   const pointSize = item.font.pointSize > 0 ? item.font.pointSize : 28;
   context.save();
   context.globalAlpha = Math.max(0, Math.min(1, item.alpha));
-  const perspective = perspectiveScale(item.depth);
+  const perspective = textPerspectiveScale(item.depth);
   const total = scale * perspective * karaFunTextScale(item.layerDepth);
   // Magnification is centered on the camera axis, so the glyph anchor moves to
   // its projected position and the glyph scales around that anchor.

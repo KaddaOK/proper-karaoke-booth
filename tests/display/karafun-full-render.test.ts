@@ -342,6 +342,21 @@ test('painter scales backing-text glyphs by the backing-text camera law', () => 
   assert.ok(scales.some(s => Math.abs(s.x - (2.4 * 28) / 58) < 0.001), 'offsetz 30 scales 1.1586x');
 });
 
+test('painter divides backing-text effect depth through the farther text camera distance', () => {
+  const scene = sceneXml('',
+    '<effect><id>1</id><enabled>-1</enabled>' +
+    '<sync0>0</sync0><font>F.ttf*28</font>' +
+    '<seltexteffect>ZoomOutAndIn*0.594604*1*1*1</seltexteffect>' +
+    '<textcount>1</textcount><text0>hi</text0></effect>');
+  const context = new FakeContext();
+  // At the quadratic's vertex (age ≈ 0.673s) the effect depth is +10: the text
+  // camera distance 64 shrinks the glyph to 64/74 ≈ 0.865x — not the 0.5x the
+  // image layers' distance 10 would give.
+  paintKaraFunFull(fakeCanvas(640, 480, context), scene, 0.673, { images: resolveImages });
+  const scales = context.ops.filter(op => op.op === 'scale') as Array<Extract<Op, { op: 'scale' }>>;
+  assert.ok(scales.some(s => Math.abs(s.x - 2.4 * 64 / 74) < 0.001), 'vertex depth shrinks through distance 64');
+});
+
 // ── Reduced motion ────────────────────────────────────────────────────────────
 
 test('painter under reduced motion drops images, flashes and grades', () => {

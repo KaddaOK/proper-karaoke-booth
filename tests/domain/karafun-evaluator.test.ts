@@ -244,7 +244,10 @@ test('evaluator drives PlainBottomToTop from the recovered 100 Hz frame index', 
   const y2 = y(2);
   assert.ok(Math.abs(y0 - 240) < 1e-6, 'starts at the anchor');
   assert.ok(y1 < y0 && y2 < y1, 'and rises as the frame index advances');
-  assert.ok(Math.abs((y0 - y1) - (100 / 30) * 4.756828) < 0.01, 'at 100 frames per second');
+  // Each frame index moves the (500−x)/30 ramp down at the recovered 100 Hz,
+  // and the camera basis magnifies the record's offset onto the screen: the
+  // captures measure ~151 scene-units/s for this exact parameter set.
+  assert.ok(Math.abs((y0 - y1) - 9.5 * (100 / 30) * 4.756828) < 0.01, 'at 100 frames per second, camera-magnified');
 });
 
 test('evaluator carries the text layer offsetz separately from trajectory depth', () => {

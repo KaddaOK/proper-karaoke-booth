@@ -251,6 +251,18 @@ const EFFECT_SHAPES: Record<string, KaraFunShape> = {
   pushonetime: (x) => [0, Math.sin(x / 31.831) * 10, 0],
 };
 
+// Camera-basis magnification on the position components of motion offsets. The
+// recovered record components enter the transform unscaled, and the engine's
+// camera basis — per-axis multipliers supplied with the scene, not engine
+// constants — magnifies world offsets on their way to the screen. Measured
+// against the reference captures: HotToGo's PlainBottomToTop rise reads
+// ~151 scene-units/s on screen versus the record's 15.86 u/s, and
+// BlackHoleSun's MoveBottom fall reads ~30 u/s² versus the record's ~3.1 — one
+// factor (~9.5) covers both. Depth components are exempt: the effect's zoom
+// depth divides through its own, much farther camera distance in the painter
+// instead of being magnified here.
+const MOTION_CAMERA_MAGNIFICATION = 9.5;
+
 // Applies the *p1*p2*p3*p4 parameters to a shape's raw components: p1 scales
 // the frame input (clamped to [0.25, 16]), p2/p3/p4 scale the components. The
 // engine negates component 1 because its world Y axis points up while screen Y
@@ -273,7 +285,7 @@ export function karaFunMotionOffset(motion: KaraFunSceneMotion | null | undefine
   const frame = Math.trunc(Math.fround(ageSeconds) * TRAJECTORY_FRAME_RATE);
   const x = (isTrajectory ? TRAJECTORY_FRAME_BASE + frame : frame) * speed;
   const [c0, c1, c2] = shape(x);
-  return [c0 * p2, c1 * p3, c2 * p4];
+  return [c0 * p2 * MOTION_CAMERA_MAGNIFICATION, c1 * p3 * MOTION_CAMERA_MAGNIFICATION, c2 * p4];
 }
 
 // ── Color helpers ───────────────────────────────────────────────────────────
