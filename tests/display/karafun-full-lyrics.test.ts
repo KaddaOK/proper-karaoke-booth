@@ -25,6 +25,7 @@ class FakeContext {
   transforms: number[][] = []; clears: number[][] = [];
   draws: { text: string; x: number; y: number; color: string }[] = [];
   strokes: { text: string; color: string }[] = [];
+  paths: { color: string; lineWidth: number; points: number[][] }[] = [];
   clips: number[][] = []; bars: { color: string; args: number[] }[] = [];
   fills: { color: string; points: number[][] }[] = [];
   path: number[][] = [];
@@ -43,10 +44,11 @@ class FakeContext {
   moveTo(x: number, y: number) { this.path.push([x, y]); }
   arcTo(x: number, y: number) { this.path.push([x, y]); }
   closePath() { /* noop */ }
-  rect(...args: number[]) { this.clips.push(args); }
+  rect(...args: number[]) { this.clips.push(args); this.path.push(args); }
+  lineTo(x: number, y: number) { this.path.push([x, y]); }
   clip() { /* noop */ }
   fill() { this.fills.push({ color: this.fillStyle, points: [...this.path] }); }
-  stroke() { /* noop */ }
+  stroke() { this.paths.push({ color: this.strokeStyle, lineWidth: this.lineWidth, points: [...this.path] }); }
   fillRect(...args: number[]) { this.bars.push({ color: this.fillStyle, args }); }
 }
 function canvas(size: [number, number] = [960, 720]): { context: FakeContext; element: HTMLCanvasElement } {
@@ -99,20 +101,60 @@ test('full lyrics space words wider than the natural space advance', () => {
   assert.ok(second.x - first.x >= 5 * 10 + 10 * 1.12 - 0.001);
 });
 
-test('full lyrics slide the lead-in pill to the ink edge and never draw over singing words', () => {
+test('full lyrics slide a three-sided lead-in bar that touches the ink edge without covering words', () => {
   const { context, element } = canvas();
-  // Mid lead-in: pill present (black ring plus active core).
+  // Fake-metric geometry: em = 52 * 0.773, single layout (fit 1), cap = 20.
+  const size = 52 * 0.773;
+  const outline = size * 0.17;
+  const cap = 20;
+  const barWidth = 4 + outline;
+  // The first word's draw x is the layout's left ink anchor.
   paintKaraFunFullLyrics(element, timing(), 20.2, { pixelRatio: 1 });
-  const pillDuringLeadIn = context.fills.filter(fill => fill.color === '#02C5FD').length;
-  assert.ok(pillDuringLeadIn >= 1);
-  // Mid wipe: the wipe recolors fills only; no pill or bar over the words.
+  const startX = context.draws.find(draw => draw.text === 'could')!.x;
+  const touchRight = startX - outline / 2;
+  context.bars.length = 0;
+  context.paths.length = 0;
+
+  // Mid lead-in: the marker is a three-sided black stroke plus the active core.
+  paintKaraFunFullLyrics(element, timing(), 20.2, { pixelRatio: 1 });
+  const marker = context.paths.find(stroke => stroke.points.length === 4);
+  assert.ok(marker, 'lead-in marker is a four-point open bracket stroke');
+  assert.equal(marker!.color, '#000000');
+  assert.equal(marker!.lineWidth, outline);
+  const [bottomLeft, bottomRight, topRight, topLeft] = marker!.points;
+  // Open left: the only vertical segment is the right border.
+  const verticals = [0, 1, 2].filter(index => marker!.points[index][0] === marker!.points[index + 1][0]);
+  assert.deepEqual(verticals, [1], 'no border on the left side');
+  // Ink height = core cap plus the stroke's outer half on each edge; never
+  // grows past the line box.
+  assert.ok(Math.abs(bottomLeft[1] - topLeft[1] - (cap - outline)) < 1e-9, 'core spans the cap ink');
+  assert.ok(cap + outline < 52, 'marker never grows past the line height');
+  assert.ok(context.bars.some(bar => bar.color === '#02C5FD' && bar.args[3] === cap));
+
+  // Just before the first word: the bar's right ink edge touches the glyph.
+  context.bars.length = 0;
+  context.paths.length = 0;
+  paintKaraFunFullLyrics(element, timing(), 20.74999, { pixelRatio: 1 });
+  const settled = context.paths.find(stroke => stroke.points.length === 4);
+  assert.ok(settled);
+  const right = settled!.points[1][0] + outline / 2;
+  assert.ok(right <= touchRight + 1e-9 && right > touchRight - 0.005, `right edge just touches the first glyph, got ${right}`);
+
+  // First word starts at 20.75s; nothing may be drawn over singing words.
+  context.bars.length = 0;
+  context.paths.length = 0;
+  paintKaraFunFullLyrics(element, timing(), 20.8, { pixelRatio: 1 });
+  assert.equal(context.paths.filter(stroke => stroke.points.length === 4).length, 0);
+  assert.equal(context.bars.filter(bar => bar.color === '#02C5FD').length, 0);
+
+  // Mid wipe: the wipe recolors fills only; no marker over the words.
   const midWipe = canvas();
   paintKaraFunFullLyrics(midWipe.element, timing(), 21.74, { pixelRatio: 1 });
-  assert.equal(midWipe.context.fills.filter(fill => fill.color === '#02C5FD').length, 0);
-  // After the last syllable ends the pill is gone.
+  assert.equal(midWipe.context.paths.filter(stroke => stroke.points.length === 4).length, 0);
+  // After the last syllable ends the marker is gone.
   const after = canvas();
   paintKaraFunFullLyrics(after.element, timing(), 23, { pixelRatio: 1 });
-  assert.equal(after.context.fills.filter(fill => fill.color === '#02C5FD').length, 0);
+  assert.equal(after.context.paths.filter(stroke => stroke.points.length === 4).length, 0);
 });
 
 test('full lyrics count-in fills linearly over the whole span and counts down centered', () => {

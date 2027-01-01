@@ -3,8 +3,8 @@
 // booth lyric canvas: a 640x480 design space scaled to the largest fully
 // containable 4:3 region and centered, the heavy sans face sized from
 // the line box, a per-syllable colorization wipe that only recolors glyph
-// fills, a lead-in pill that stops at the ink edge, and a count-in bar whose
-// centered digit counts down the remaining seconds.
+// fills, a three-sided lead-in bar that stops at the ink edge, and a count-in
+// bar whose centered digit counts down the remaining seconds.
 import type { KaraFunLine, KaraFunPage, KaraFunTiming } from '../domain/karafun-kit-timing';
 import { KARA_FUN_LYRIC_FONT_FAMILY, KARA_FUN_LYRIC_WEIGHT, karaFunLyricMetrics } from './karafun-lyric-font';
 import { karaFunLyricFrame } from './karafun-lyrics';
@@ -13,9 +13,8 @@ const clamp = (value: number) => Math.max(0, Math.min(1, value));
 
 // No vertical stretch: glyph proportions come from the face alone.
 const V_SCALE = 1;
-// Lead-in pill: rounded marker riding the wipe boundary.
-const PILL_CORE_WIDTH = 4;
-const PILL_RADIUS = 2;
+// Lead-in marker: the active-color core of the three-sided bar.
+const LEAD_IN_CORE_WIDTH = 4;
 // Count-in bar corner radius and digit size, in design units of the bar box.
 const BAR_RADIUS = 4;
 const DIGIT_FROM_BOX = 1.7;
@@ -135,27 +134,35 @@ function paintPageLine(context: CanvasRenderingContext2D, page: KaraFunPage, lin
     context.restore();
   }
 
-  // Lead-in pill: slides from the authored bar start until it touches the ink
-  // edge, then is gone. The wipe only recolors glyph fills; nothing is drawn
-  // on top of words once singing starts.
+  // Lead-in marker: a straight bar bordered on three sides — top, right and
+  // bottom, open on the left, as in the original player — sliding from the
+  // authored bar start until its right edge just touches the first glyph's ink
+  // edge. It spans the text ink height, never the larger line box, and nothing
+  // is drawn on top of words once singing starts.
   const firstStart = flat[0]?.startSeconds ?? 0;
   if (line.leadIn && position >= line.leadIn.startSeconds && position < firstStart) {
-    const pillTop = baseline - cap - outlineWidth;
-    const pillHeight = cap + outlineWidth * 2;
+    const half = outlineWidth / 2;
+    // The bar's ink spans exactly the text ink height: a stroke of the outline
+    // width centred on the core rect reaches half that width past each edge.
+    const coreTop = baseline - cap;
+    const coreHeight = cap;
     const duration = firstStart - line.leadIn.startSeconds;
     const progress = duration > 0 ? clamp((position - line.leadIn.startSeconds) / duration) : 1;
-    const coreWidth = PILL_CORE_WIDTH * fit;
-    const center = line.leadIn.x + (startX - coreWidth / 2 - line.leadIn.x) * progress;
-    const radius = Math.min(PILL_RADIUS * fit, coreWidth / 2);
+    const barWidth = LEAD_IN_CORE_WIDTH * fit + outlineWidth;
+    const left = line.leadIn.x + (startX - half - barWidth - line.leadIn.x) * progress;
+    // Active core first, then a three-sided stroke: top, right and bottom,
+    // open on the left, so no border is drawn on the side facing away from words.
     context.save();
-    context.beginPath();
-    roundedRect(context, center - coreWidth / 2 - outlineWidth, pillTop, coreWidth + outlineWidth * 2, pillHeight, radius + outlineWidth);
-    context.fillStyle = outline;
-    context.fill();
-    context.beginPath();
-    roundedRect(context, center - coreWidth / 2, pillTop + outlineWidth, coreWidth, pillHeight - outlineWidth * 2, radius);
     context.fillStyle = activeColor;
-    context.fill();
+    context.fillRect(left, coreTop, barWidth - half, coreHeight);
+    context.beginPath();
+    context.moveTo(left, coreTop + coreHeight - half);
+    context.lineTo(left + barWidth - half, coreTop + coreHeight - half);
+    context.lineTo(left + barWidth - half, coreTop + half);
+    context.lineTo(left, coreTop + half);
+    context.strokeStyle = outline;
+    context.lineWidth = outlineWidth;
+    context.stroke();
     context.restore();
   }
   context.restore();
